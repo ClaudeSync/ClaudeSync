@@ -181,7 +181,7 @@ On Linux:
     cargo test && node --test tests/*.test.mjs
 
 The iPhone app is in `ios`. On a Mac with Xcode, `ios/build.sh` makes `ios/dist/ClaudeSync.ipa`; without a Mac, GitHub
-does it (Actions, "iPhone app"), and tries it in the simulator. `cargo run` in `ios` shows the app in a window on Linux.
+does it (Actions, "Build"), and tries it in the simulator. Publishing a release builds both files and adds them. `cargo run` in `ios` shows the app in a window on Linux.
 
 `tests/e2e` drives two running copies against a stand-in for claude.ai (`run.mjs`, `again.mjs`), and the real Claude Code
 against a stand-in for the model (`code.mjs`, `work.mjs`, `team.mjs`, `board.mjs`, `usage.mjs`,
