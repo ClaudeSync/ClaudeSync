@@ -1,4 +1,5 @@
 import { rowsFor, sizesFor, place, drag } from "./grid.js";
+import * as windows from "./windows.js";
 import { critter } from "./critter.js";
 import { $, post, newId, COLORS, h, icon, iconButton, clock, today, plural, elapsed, ago, draw, seg } from "./dom.js";
 import * as menu from "./menu.js";
@@ -20,7 +21,7 @@ const HOME = "https://claude.ai/new";
 
 let S = {
   v: 1, me: { name: "", color: COLORS[0] }, friend: null, accounts: [], panels: [],
-  cols: "auto", sizes: {}, mode: "single", picked: [], broadcast: { text: "", fresh: false }, side: true, shared: false,
+  wins: [], win: "", mode: "single", picked: [], broadcast: { text: "", fresh: false }, side: true, shared: false,
   style: "app", folders: [], board: false, boardBig: false, stickies: [], team: { goal: "", how: "live", rounds: 2, size: 15, ids: [] }, shop: null,
 };
 /** Things that are only true while the app runs: panel id -> { status, since, waiting, busy, els } */
@@ -42,6 +43,9 @@ let modal = null, dragging = false, openNote = null, editing = null, ready = fal
 const { select } = menu;
 const account = (id) => S.accounts.find((a) => a.id === id);
 const panel = (id) => S.panels.find((p) => p.id === id);
+/** The window on the screen, and the chats in it. */
+const win = () => S.wins.find((w) => w.id === S.win);
+const here = () => S.panels.filter((p) => p.win === S.win);
 const connected = () => status?.state === "connected";
 const friendName = () => peer?.name || S.friend?.name || "Your friend";
 
@@ -100,7 +104,7 @@ function log(p, text, tone = "") {
 // ---------------------------------------------------------------- Accounts and panels
 
 function openPanel(acct, url = HOME) {
-  const p = { id: newId(), acct, url, title: "", zoom: 1, draft: "", last: "", activity: true, log: [] };
+  const p = { id: newId(), win: S.win, acct, url, title: "", zoom: 1, draft: "", last: "", activity: true, log: [] };
   S.panels.push(p);
   big = null;
   startPanel(p);
@@ -118,7 +122,7 @@ function openCode(acct, more = {}) {
   return p;
 }
 function addCode(acct, more) {
-  const p = { id: newId(), acct, kind: "code", style: S.style, session: chat.uuid(), begun: false, folder: chat.defaultFolder(), ...chat.defaults(acct), title: "", zoom: 1, draft: "", last: "", activity: true, log: [], ...more };
+  const p = { id: newId(), win: S.win, acct, kind: "code", style: S.style, session: chat.uuid(), begun: false, folder: chat.defaultFolder(), ...chat.defaults(acct), title: "", zoom: 1, draft: "", last: "", activity: true, log: [], ...more };
   S.panels.push(p);
   startPanel(p);
   return p;
@@ -137,15 +141,75 @@ function closePanel(id) {
   S.panels = S.panels.filter((p) => p.id !== id);
   S.picked = S.picked.filter((x) => x !== id);
   if (big === id) big = null;
-  if (active === id) active = S.panels[0]?.id || null;
+  if (active === id) active = here()[0]?.id || null;
   changed();
 }
+
+// ---------------------------------------------------------------- Windows
+
+/** Shows another window. The chats in this one stay as they are and go on. */
+function goTo(id) {
+  if (S.win === id || !S.wins.some((w) => w.id === id)) return;
+  win().active = active;
+  S.win = id;
+  big = null;
+  active = here().find((p) => p.id === win().active)?.id || here()[0]?.id || null;
+  changed();
+}
+function openWindow() {
+  const w = windows.make(S.wins, newId());
+  S.wins.push(w);
+  goTo(w.id);
+}
+function moveTo(p, id) {
+  if (p.win === id || !S.wins.some((w) => w.id === id)) return;
+  p.win = id;
+  if (big === p.id) big = null;
+  if (active === p.id) active = here()[0]?.id || null;
+  changed();
+}
+/** Its chats are closed with it, or go to the window `to`. */
+function closeWindow(id, to = null) {
+  if (S.wins.length < 2) return;
+  const mine = S.panels.filter((p) => p.win === id);
+  if (S.win === id) goTo(to || windows.beside(S.wins, id));
+  mine.forEach((p) => (to ? moveTo(p, to) : closePanel(p.id)));
+  S.wins = S.wins.filter((w) => w.id !== id);
+  active ??= here()[0]?.id || null;
+  changed();
+}
+function windowMenu(w, at) {
+  const p = panel(active), others = S.wins.filter((x) => x !== w);
+  menu.open(at, [
+    { items: [{ value: "name", label: "Rename", icon: "edit", act: true }, others.length > 0 && { value: "close", label: "Close window", icon: "close", act: true }],
+      pick: (what) => (what === "name" ? openModal({ kind: "window", id: w.id }) : S.panels.some((x) => x.win === w.id) ? openModal({ kind: "closeWindow", id: w.id }) : closeWindow(w.id)) },
+    p && w.id === S.win && others.length > 0 && { title: `Move “${titleOf(p).slice(0, 40)}” to`, items: others.map((x) => ({ value: x.id, label: x.name, icon: "windows", act: true })), pick: (id) => moveTo(p, id) },
+  ].filter(Boolean), `Window ${w.name}`);
+}
+function drawWindows() {
+  $("wins").hidden = S.wins.length < 2;
+  const tabs = S.wins.map((w) => {
+    const moods = S.panels.filter((p) => p.win === w.id).map(moodOf);
+    return [w.id, w.name, moods.length, ["waiting", "generating"].find((m) => moods.includes(m)) || ""];
+  });
+  draw($("wins"), [S.win, tabs], () => [
+    ...S.wins.map((w, i) => {
+      const [id, name, count, mood] = tabs[i], on = id === S.win, state = { waiting: "a chat needs you", generating: "at work" }[mood];
+      return h("div", { class: `win ${on ? "on" : ""}`, "data-win": id },
+        h("button", { class: "main", "aria-pressed": String(on), title: `${name}: ${plural(count, "chat")}${state ? `, ${state}` : ""}${on ? "" : ". Drop a chat here to move it."}`, onclick: () => goTo(id), ondblclick: () => openModal({ kind: "window", id }) },
+          h("span", {}, name), state && h("span", { class: `dot ${mood}` }), h("small", {}, String(count))),
+        on && iconButton("dots", `Rename, close or move chats: ${name}`, (ev) => windowMenu(w, ev.currentTarget)));
+    }),
+    iconButton("plus", "New window", openWindow)]);
+}
+
 function setActive(id) {
   if (active === id) return;
   active = id;
   render();
 }
 function show(id) {
+  if (panel(id)) goTo(panel(id).win);
   if (big && big !== id) big = id;
   if (boardOnly()) { S.boardBig = false; if (!roomForBoard()) S.board = false; save(); }
   setActive(id);
@@ -153,11 +217,9 @@ function show(id) {
   if (panel(id)?.kind) chat.focus(panel(id)); else post("focus", { id });
 }
 function nextPanel(back) {
-  const ids = S.panels.map((p) => p.id);
-  if (!ids.length || modal || tour.on()) return;
-  const from = ids.indexOf(active);
-  const order = ids.map((_, i) => ids[(from + (back ? -1 - i : 1 + i) + 2 * ids.length) % ids.length]);
-  show(order.find((id) => live.get(id)?.waiting) || order[0]);
+  if (modal || tour.on()) return;
+  const id = windows.next(S.panels, S.win, active, (id) => live.get(id)?.waiting, back);
+  if (id) show(id);
 }
 
 /** Puts a prompt into a claude.ai chat's message box, where the person still presses Enter. Claude Code is
@@ -197,6 +259,7 @@ const on = {
     e.notes.forEach((n) => notes.set(n.id, n));
     room = e.room;
     S.panels = S.panels.filter((p) => account(p.acct));
+    Object.assign(S, windows.setUp(S, newId));
     // Teams from before 2.3 could only work one after another.
     if (!S.team.size) S.team = { ...S.team, how: "live", size: 15 };
     // Nobody is at work on a note any more, and nothing starts by itself.
@@ -207,7 +270,7 @@ const on = {
     phones = e.phones || [];
     ready = true;
     refreshChats();
-    active = S.panels[0]?.id || null;
+    active = here().find((p) => p.id === win().active)?.id || here()[0]?.id || null;
     S.panels.forEach(startPanel);
     if (!S.me.name) modal = { kind: "welcome" };
     render();
@@ -813,6 +876,8 @@ function hideNotice() { $("notice").hidden = true; layout(); }
 function render() {
   if (!ready) return;
   document.body.classList.toggle("no-side", !S.side);
+  win().active = active;
+  drawWindows();
   drawSide();
   drawTop();
   drawPanels();
@@ -835,16 +900,16 @@ function drawSide() {
   const mine = S.accounts.map((a) => [a.id, a.label, a.color, accountMood(a), a.inbox?.length || 0,
     S.panels.filter((p) => p.acct === a.id).map((p) => {
       const all = chat.helpersOf(p), shown = all.filter((x) => x.state === "work" || p.id === active).slice(-8);
-      return [p.id, titleOf(p), p.id === active, shown.map((x) => [x.tool, x.title, x.state, x.open])];
+      return [p.id, titleOf(p), p.id === active, shown.map((x) => [x.tool, x.title, x.state, x.open]), p.win === S.win ? "" : S.wins.find((w) => w.id === p.win).name];
     })]);
   draw($("mine"), mine, () => mine.length ? mine.flatMap(([id, label, color, mood, inbox, chats]) => [
     row({
       mark: critter(color, mood, 28), name: label, sub: MOODS[mood], badge: inbox,
       title: chats.length ? `Go to ${label}` : `Open a chat in ${label}`,
-      onclick: () => (chats.length ? show(chats[0][0]) : openModal({ kind: "new", account: id })),
+      onclick: () => (chats.length ? show((chats.find((c) => !c[4]) || chats[0])[0]) : openModal({ kind: "new", account: id })),
       extra: [iconButton("plus", `Open another ${label} chat`, () => openModal({ kind: "new", account: id })), iconButton("edit", `Edit ${label}`, () => openModal({ kind: "account", id }))],
     }),
-    ...chats.flatMap(([pid, title, on, helpers]) => [h("button", { class: `chatlink ${on && !helpers.some((x) => x[3]) ? "active" : ""}`, onclick: () => { show(pid); chat.openHelper(panel(pid)); } }, title),
+    ...chats.flatMap(([pid, title, on, helpers, away]) => [h("button", { class: `chatlink ${on && !helpers.some((x) => x[3]) ? "active" : ""} ${away ? "away" : ""}`, title: away ? `${title}\nIn ${away}` : null, onclick: () => { show(pid); chat.openHelper(panel(pid)); } }, title),
       ...helpers.map(([tool, name, state, open]) => h("button", { class: `chatlink sub ${open ? "active" : ""}`, title: `Helper: ${name}`, onclick: () => { show(pid); chat.openHelper(panel(pid), tool); } },
         critter(color, state === "work" ? "generating" : state === "done" ? "ready" : "away", 16), h("span", {}, name)))]),
   ]) : h("p", { class: "empty" }, "Add an account to open your first chat."));
@@ -932,22 +997,22 @@ function addFound(acct) {
 const DAYS = [[0, "Today"], [1, "Yesterday"], [7, "Last 7 days"], [30, "Last 30 days"], [Infinity, "Older"]];
 const groupOf = (at) => DAYS.find(([n]) => Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5) <= n)[1];
 function drawTop() {
-  seg($("cols"), [["auto", "Auto"], [1, "1"], [2, "2"], [3, "3"], [4, "4"]], S.cols, (v) => { S.cols = v; big = null; changed(); });
+  seg($("cols"), [["auto", "Auto"], [1, "1"], [2, "2"], [3, "3"], [4, "4"]], win().cols, (v) => { win().cols = v; big = null; changed(); });
   $("cols").title = "Chats per row";
-  $("cols").hidden = $("even").hidden = S.panels.length < 2;
+  $("cols").hidden = $("even").hidden = here().length < 2;
   draw($("board-toggle"), 1, () => [icon("board"), "Task board"]);
   draw($("shop-toggle"), 1, () => [icon("bubble"), "Workshop"]);
   const open = [...notes.values()].filter((n) => !n.deleted).length;
-  const here = phones.filter((x) => x.on);
-  $("phone").classList.toggle("on", here.length > 0);
-  $("phone").title = here.length ? `${here.map((x) => x.name).join(" and ")} ${here.length > 1 ? "are" : "is"} connected` : "See and steer everything from your phone";
+  const linked = phones.filter((x) => x.on);
+  $("phone").classList.toggle("on", linked.length > 0);
+  $("phone").title = linked.length ? `${linked.map((x) => x.name).join(" and ")} ${linked.length > 1 ? "are" : "is"} connected` : "See and steer everything from your phone";
   draw($("shared-toggle"), [S.shared, open], () => [icon("note"), `Shared prompts${open ? ` (${open})` : ""}`]);
 }
 
 function drawPanels() {
   const grid = $("grid");
   let start = $("start");
-  if (S.panels.length) start?.remove();
+  if (here().length) start?.remove();
   else if (!start || start._n !== S.accounts.length) {
     start?.remove();
     const first = S.accounts[0];
@@ -1014,7 +1079,7 @@ const watchSize = new ResizeObserver(() => layout());
 
 function drawPanel(p, l) {
   const e = l.els, a = account(p.acct), mood = moodOf(p);
-  e.root.classList.toggle("active", p.id === active && S.panels.length > 1);
+  e.root.classList.toggle("active", p.id === active && here().length > 1);
   e.root.classList.toggle("waiting", mood === "waiting");
   e.root.setAttribute("aria-label", `${a.label}: ${titleOf(p)}`);
   e.title.textContent = titleOf(p);
@@ -1032,7 +1097,7 @@ function drawPanel(p, l) {
   draw(e.usage, [e.usage.hidden, usageSign(p)], () => (e.usage.hidden ? [] : [usageButton(p)]));
   e.act.hidden = !p.activity;
   e.toggle.classList.toggle("on", p.activity);
-  e.big.hidden = S.panels.length < 2;
+  e.big.hidden = here().length < 2;
   draw(e.big, big === p.id, () => icon(big === p.id ? "small" : "big"));
   e.big.title = big === p.id ? "Show all chats" : "Show only this chat";
   e.big.setAttribute("aria-label", e.big.title);
@@ -1112,7 +1177,7 @@ function drawBar() {
 
   S.picked = S.picked.filter(panel);
   if (S.mode === "team") return drawTeam();
-  const chips = S.panels.filter((p) => p.kind !== "read").map((p) => [p.id, `${account(p.acct).label}: ${titleOf(p)}`, account(p.acct).color, S.picked.includes(p.id)]);
+  const chips = here().filter((p) => p.kind !== "read").map((p) => [p.id, `${account(p.acct).label}: ${titleOf(p)}`, account(p.acct).color, S.picked.includes(p.id)]);
   draw($("composer"), [S.mode, chips.map(([id, , , on]) => [id, on]), chips.length], () => {
     if (S.mode === "single" || !chips.length) return null;
     const picker = h("div", { class: "chips" }, chips.map(([id, , color, on]) => h("button", { class: "chip", color, "data-chip": id, "aria-pressed": String(on),
@@ -1124,7 +1189,7 @@ function drawBar() {
         oninput: (ev) => { S.broadcast.text = ev.target.value; drawGo(); save(); } }),
       h("div", { class: "cfoot" }, picker,
         h("label", {}, h("input", { type: "checkbox", checked: S.broadcast.fresh, onchange: (ev) => { S.broadcast.fresh = ev.target.checked; save(); } }), "Start new chats"), go));
-    const picked = S.panels.filter((p) => S.picked.includes(p.id));
+    const picked = here().filter((p) => S.picked.includes(p.id));
     return h("div", { class: "cbox" },
       picked.length > 0 && h("div", { class: "multi" }, picked.map((p) => h("label", { color: account(p.acct).color }, h("b", { "data-name": p.id }),
         h("textarea", { "data-draft": p.id, placeholder: "Prompt for this chat", value: p.draft, onkeydown: keys, oninput: (ev) => { p.draft = ev.target.value; drawGo(); save(); } })))),
@@ -1138,7 +1203,8 @@ function drawBar() {
   drawGo();
 }
 function drawTeam() {
-  const t = S.team, can = S.panels.filter(isCode);
+  // A team that is at work can be seen, and stopped, from every window.
+  const t = S.team, can = (atWork() ? S.panels : here()).filter(isCode);
   t.ids = t.ids.filter((id) => can.some((p) => p.id === id));
   const chips = can.map((p) => [p.id, nameOf(p), account(p.acct).color, t.ids.indexOf(p.id), chat.usable(p)]);
   draw($("composer"), ["team", chips, t.how, t.rounds, t.size, atWork(), !!crew.run], () => {
@@ -1166,14 +1232,14 @@ function drawGoal() {
   if (go) { go.disabled = S.team.ids.length < 2 || !S.team.goal.trim(); go.textContent = S.team.ids.length < 2 ? "Pick two or more" : S.team.goal.trim() ? "Start the team" : "Write a task"; }
 }
 function targets() {
-  return S.panels.filter((p) => S.picked.includes(p.id) && (S.mode === "broadcast" ? S.broadcast.text : p.draft).trim());
+  return here().filter((p) => S.picked.includes(p.id) && (S.mode === "broadcast" ? S.broadcast.text : p.draft).trim());
 }
 function drawGo() {
   const go = $("go");
   if (!go) return;
   const n = targets().length;
   go.disabled = !n;
-  go.textContent = n ? `${targets().every(isCode) ? "Send to" : "Put in"} ${plural(n, "chat")}` : S.picked.length ? "Write a prompt" : "Select chats";
+  go.textContent = n ? `${targets().every(isCode) ? "Send to" : "Put in"} ${plural(n, "chat")}` : here().some((p) => S.picked.includes(p.id)) ? "Write a prompt" : "Select chats";
 }
 function prepareAll() {
   const list = targets();
@@ -1293,9 +1359,9 @@ function layout(force) {
   requestAnimationFrame(() => {
     framed = false;
     const grid = $("grid"), W = grid.clientWidth, H = grid.clientHeight;
-    const ids = boardOnly() ? [] : big ? [big] : S.panels.map((p) => p.id);
-    const rows = rowsFor(ids.length, S.cols, W), key = rows.join("-");
-    const sizes = sizesFor(rows, S.sizes[key]);
+    const ids = boardOnly() ? [] : big ? [big] : here().map((p) => p.id);
+    const rows = rowsFor(ids.length, win().cols, W), key = rows.join("-");
+    const sizes = sizesFor(rows, win().sizes[key]);
     const { panels, splits } = place(ids, rows, sizes, W, H);
     for (const p of S.panels) {
       const el = live.get(p.id)?.els?.root, r = panels[p.id];
@@ -1309,7 +1375,7 @@ function layout(force) {
         const el = h("div", { class: `split ${s.dir === "col" ? "col" : "across"}`, title: "Drag to resize, double-click to even out" });
         Object.assign(el.style, { left: `${s.x}px`, top: `${s.y}px`, width: `${s.w}px`, height: `${s.h}px` });
         el.addEventListener("pointerdown", (ev) => resize(ev, el, s, sizes, key, W, H));
-        el.addEventListener("dblclick", () => { delete S.sizes[key]; changed(); });
+        el.addEventListener("dblclick", () => { delete win().sizes[key]; changed(); });
         grid.append(el);
       });
     }
@@ -1349,15 +1415,15 @@ function resize(ev, el, split, sizes, key, W, H) {
   const from = split.dir === "col" ? ev.clientX : ev.clientY;
   follow(el, ev, (m) => {
     const delta = (split.dir === "col" ? m.clientX : m.clientY) - from;
-    S.sizes[key] = drag(sizes, split, delta, W, H);
+    win().sizes[key] = drag(sizes, split, delta, W, H);
     el.style.transform = split.dir === "col" ? `translateX(${delta}px)` : `translateY(${delta}px)`;
     layout();
   });
 }
 function grabbable(grip, p) {
   grip.addEventListener("pointerdown", (ev) => {
-    if (ev.button || S.panels.length < 2 || big) return;
-    let started = false, target = null;
+    if (ev.button || (S.wins.length < 2 && (here().length < 2 || big))) return;
+    let started = false, target = null, to = null;
     const move = (m) => {
       if (!started) {
         if (Math.hypot(m.clientX - ev.clientX, m.clientY - ev.clientY) < 6) return;
@@ -1367,7 +1433,10 @@ function grabbable(grip, p) {
       }
     };
     const over = (m) => {
-      const hit = S.panels.find((o) => {
+      const tab = document.elementFromPoint(m.clientX, m.clientY)?.closest(".win");
+      to = tab && tab.dataset.win !== p.win ? tab.dataset.win : null;
+      document.querySelectorAll(".win").forEach((el) => el.classList.toggle("target", !!to && el === tab));
+      const hit = !big && here().find((o) => {
         const r = live.get(o.id).els.root.getBoundingClientRect();
         return m.clientX >= r.left && m.clientX <= r.right && m.clientY >= r.top && m.clientY <= r.bottom;
       });
@@ -1376,6 +1445,8 @@ function grabbable(grip, p) {
     };
     const drop = () => {
       S.panels.forEach((o) => live.get(o.id).els.root.classList.remove("target", "lifted"));
+      document.querySelectorAll(".win.target").forEach((el) => el.classList.remove("target"));
+      if (to) return moveTo(p, to);
       if (target) {
         const [i, j] = [S.panels.indexOf(p), S.panels.indexOf(target)];
         [S.panels[i], S.panels[j]] = [S.panels[j], S.panels[i]];
@@ -1425,6 +1496,19 @@ const dialogs = {
       h("button", { type: "button", class: "link", onclick: () => openModal({ kind: "licenses" }) }, "Fonts and open-source licences"),
       h("div", { class: "foot" }, cancel(), h("button", { class: "primary" }, "Save")),
       () => { if (!name.value.trim()) return; S.me = { name: name.value.trim(), color }; if (stay.checked !== background) post("background", { keep: (background = stay.checked) }); closeModal(); changed(); }];
+  },
+  window() {
+    const w = S.wins.find((x) => x.id === modal.id), name = h("input", { type: "text", maxlength: 40, value: w.name });
+    return [h("h3", {}, "Rename window"), field("Name", name), h("div", { class: "foot" }, cancel(), h("button", { class: "primary" }, "Save")),
+      () => { if (!name.value.trim()) return; w.name = name.value.trim(); closeModal(); changed(); }];
+  },
+  closeWindow() {
+    const w = S.wins.find((x) => x.id === modal.id), mine = S.panels.filter((p) => p.win === w.id), busy = mine.filter((p) => moodOf(p) === "generating").length;
+    const to = S.wins.find((x) => x.id === windows.beside(S.wins, w.id));
+    return [h("h3", {}, `Close “${w.name}”?`),
+      h("p", {}, `${mine.length > 1 ? `Its ${mine.length} chats are` : "Its chat is"} closed too, but not deleted: what was written stays in your past chats.${busy ? ` ${busy > 1 ? `${busy} of them are` : "One of them is"} still at work and would be stopped.` : ""}`),
+      h("div", { class: "foot" }, cancel(), h("button", { type: "button", class: "soft", onclick: () => { closeModal(); closeWindow(w.id, to.id); } }, `Move to “${to.name}”`), h("button", { class: "danger" }, "Close window")),
+      () => { closeModal(); closeWindow(w.id); }];
   },
   licenses() {
     const text = h("pre", { tabindex: 0 }, "Loading…");
@@ -1624,9 +1708,11 @@ $("add").onclick = () => openModal({ kind: "account" });
 $("me").onclick = () => openModal({ kind: "me" });
 $("toggle-side").append(icon("side"));
 $("toggle-side").onclick = () => { S.side = !S.side; changed(); };
-$("even").onclick = () => { S.sizes = {}; big = null; changed(); };
+$("even").onclick = () => { win().sizes = {}; big = null; changed(); };
 $("new").append(icon("plus"), "New chat");
 $("new").onclick = () => openModal({ kind: "new" });
+$("new-win").append(icon("windows"), "New window");
+$("new-win").onclick = openWindow;
 $("past").append(icon("clock"));
 $("past").onclick = () => openModal({ kind: "past", from: panel(active)?.id });
 $("bring").append(icon("down"));
