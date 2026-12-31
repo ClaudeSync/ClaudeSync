@@ -1,0 +1,88 @@
+# Builds the Windows setup and the iPhone app. When a release is published, both files are added to it.
+# Started by hand, it puts them on the branch "test-build" instead.
+# A Mac counts ten times against the free minutes of a private repository, so this does not run for every change.
+name: Build
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+permissions:
+  contents: write
+concurrency:
+  group: build
+  cancel-in-progress: true
+env:
+  RUST: "1.100.1"
+jobs:
+  windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: windows-${{ hashFiles('Cargo.lock') }}-
+      - name: Build and test
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends gcc-mingw-w64-x86-64
+          rustup toolchain install "$RUST" --profile minimal --target x86_64-pc-windows-gnu && rustup default "$RUST"
+          cargo build --release --target x86_64-pc-windows-gnu
+          node --test tests/*.test.mjs
+          mkdir out && cp target/x86_64-pc-windows-gnu/release/claudesync.exe out/ClaudeSync-Setup.exe && cd out && zip -9 ClaudeSync-Setup.zip ClaudeSync-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: out/ClaudeSync-Setup.zip, retention-days: 5 }
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            ios/target
+          key: iphone-${{ hashFiles('Cargo.lock', 'ios/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: iphone-${{ hashFiles('Cargo.lock', 'ios/Cargo.lock') }}-
+      - name: Start a simulator
+        run: |
+          xcodebuild -version
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for r in sorted(d) if "iOS" in r for x in d[r] if x["name"].startswith("iPhone") and "Plus" not in x["name"] and "Max" not in x["name"]][-1])')
+          xcrun simctl boot "$id"; echo "SIM=$id" >> "$GITHUB_ENV"; xcrun simctl list devices booted
+      - name: Build
+        run: |
+          set -o pipefail; mkdir -p ios/dist; rustup toolchain install "$RUST" --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim; rustup default "$RUST"
+          { ios/build.sh && ios/build.sh sim && cargo build --example desk --example relay; } 2>&1 | tee ios/dist/build.log || { grep -A12 -E '^error|ld: |Undefined' ios/dist/build.log | head -60 | while IFS= read -r l; do echo "$l"; done > err.txt; echo "::error title=Build::$(python3 -c 'print(open("err.txt").read()[:3500].replace("%","%25").replace("\n","%0A"))')"; exit 1; }
+          mkdir -p dist; cp ios/dist/ClaudeSync.ipa dist/
+      - name: Try it in the simulator
+        run: |
+          xcrun simctl bootstatus "$SIM" -b >/dev/null; code=0; ios/test.sh "$SIM" || code=$?
+          { echo '```'; cat ios/dist/test/result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Simulator::$(python3 -c 'print(open("ios/dist/test/result.txt").read()[:3500].replace("%","%25").replace("\n","%0A"))')"
+          exit $code
+      - name: Pictures and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: iphone-test, path: "ios/dist/test\nios/dist/build.log", retention-days: 5 }
+      - uses: actions/upload-artifact@v4
+        with: { name: iphone, path: dist/ClaudeSync.ipa, retention-days: 5 }
+  deliver:
+    needs: [windows, iphone]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: got }
+      - name: Add the files to the release
+        if: github.event_name == 'release'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release upload "${{ github.event.release.tag_name }}" got/windows/ClaudeSync-Setup.zip got/iphone/ClaudeSync.ipa --clobber
+      - name: Put them on the branch test-build
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          cd got && git init -q -b test-build && git add -A && git -c user.name=build -c user.email=build@localhost commit -qm "Test build of $GITHUB_SHA"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" test-build

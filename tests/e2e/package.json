@@ -1,0 +1,1 @@
+{ "private": true, "type": "module", "dependencies": { "esbuild": "*", "prosemirror-commands": "*", "prosemirror-keymap": "*", "prosemirror-schema-basic": "*", "prosemirror-state": "*", "prosemirror-view": "*" } }
