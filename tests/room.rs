@@ -43,6 +43,28 @@ fn draft(id: &str) -> Msg {
     Msg::Draft { id: id.into(), account: "acc".into(), text: "Grüße 👋\nline two".into() }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn both_send_a_lot_at_once() {
+    let (_server, net) = relay().await;
+    let code = new_code();
+    let (host, mut h) = join(&code, Role::Host, net.clone());
+    let (guest, mut g) = join(&code, Role::Guest, net);
+    tokio::join!(connected(&mut h), connected(&mut g));
+    // On connecting, both send every shared prompt they have.
+    const COUNT: usize = 40;
+    for i in 0..COUNT {
+        for room in [&host, &guest] {
+            room.send(Msg::Note(Note { id: i.to_string(), text: "x".repeat(190_000), ..Default::default() }));
+        }
+    }
+    async fn all(rx: &mut Events) {
+        for _ in 0..COUNT {
+            until(rx, "a large note while sending", |e| matches!(e, Event::Msg(Msg::Note(_)))).await;
+        }
+    }
+    tokio::join!(all(&mut h), all(&mut g));
+}
+
 #[test]
 fn codes() {
     let c = new_code();

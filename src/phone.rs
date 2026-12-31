@@ -92,16 +92,20 @@ async fn talk(conn: &Connection, mut send: SendStream, mut recv: RecvStream, rx:
         #[allow(unreachable_code)]
         anyhow::Ok(())
     };
-    tokio::pin!(reader);
+    // Reading goes on while something large is written. Two sides that both only write would wait for each other forever.
+    let writer = async {
+        while let Some(m) = rx.recv().await {
+            write(&mut send, &m).await?;
+        }
+        anyhow::Ok(())
+    };
+    tokio::pin!(reader, writer);
     let mut direct = is_direct(conn);
     path(direct);
     loop {
         tokio::select! {
             r = &mut reader => return r,
-            m = rx.recv() => match m {
-                Some(m) => write(&mut send, &m).await?,
-                None => return Ok(()),
-            },
+            r = &mut writer => return r,
             _ = sleep(Duration::from_secs(2)) => {
                 if is_direct(conn) != direct {
                     direct = !direct;
@@ -132,6 +136,8 @@ impl Pairing {
                         Err(_) => sleep(Duration::from_secs(3)).await,
                     }
                 };
+                // The code belongs to the first phone that knows it. That one may come again if it did not get the answer.
+                let mut first = None;
                 while let Some(incoming) = ep.accept().await {
                     let meet = timeout(PATIENCE, async {
                         let conn = incoming.await?;
@@ -143,9 +149,15 @@ impl Pairing {
                             bail!("refused");
                         }
                         let hello: Hello = read(&mut recv).await?;
+                        if first.is_some_and(|id| id != conn.remote_id()) {
+                            conn.close(CLOSE_REFUSED.into(), b"used");
+                            bail!("used");
+                        }
                         let phone = Phone { id: conn.remote_id().to_string(), name: short(&hello.name, "Phone"), since: now() };
                         // Known before the phone hears about it, so that it can come back at once.
-                        paired(phone);
+                        if first.replace(conn.remote_id()).is_none() {
+                            paired(phone);
+                        }
                         write(&mut send, &me).await?;
                         send.finish()?;
                         conn.closed().await;
@@ -275,7 +287,15 @@ async fn receive(conn: Connection, no: usize, known: Arc<Mutex<HashSet<String>>>
     }).await??;
     let (tx, mut rx) = mpsc::unbounded_channel();
     // A phone that comes back before its old connection timed out takes over.
-    guests.lock().unwrap().insert(id.clone(), Guest { no, tx });
+    {
+        // It may have been taken off the list since it knocked. `forget` waits here, so it cannot miss this phone.
+        let known = known.lock().unwrap();
+        if !known.contains(&id) {
+            conn.close(CLOSE_REFUSED.into(), b"unknown");
+            return Ok(());
+        }
+        guests.lock().unwrap().insert(id.clone(), Guest { no, tx });
+    }
     on(DoorEvent::Online { id: id.clone(), name: short(&hello.name, "Phone") });
     let _ = talk(&conn, send, recv, &mut rx, |msg| on(DoorEvent::Msg { id: id.clone(), msg }), |_| {}).await;
     let refused = !known.lock().unwrap().contains(&id);

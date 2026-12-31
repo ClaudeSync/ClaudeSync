@@ -30,11 +30,12 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends gcc-mingw-w64-x86-64
           rustup toolchain install "$RUST" --profile minimal --target x86_64-pc-windows-gnu && rustup default "$RUST"
-          cargo build --release --target x86_64-pc-windows-gnu
           node --test tests/*.test.mjs
-          mkdir out && cp target/x86_64-pc-windows-gnu/release/claudesync.exe out/ClaudeSync-Setup.exe && cd out && zip -9 ClaudeSync-Setup.zip ClaudeSync-Setup.exe
+          cargo test --locked --lib --tests
+          cargo build --release --locked --target x86_64-pc-windows-gnu
+          mkdir out && cp target/x86_64-pc-windows-gnu/release/claudesync.exe out/ClaudeSync-Setup.exe
       - uses: actions/upload-artifact@v4
-        with: { name: windows, path: out/ClaudeSync-Setup.zip, retention-days: 5 }
+        with: { name: windows, path: out/ClaudeSync-Setup.exe, retention-days: 5 }
   iphone:
     runs-on: macos-26
     timeout-minutes: 30
@@ -80,7 +81,7 @@ jobs:
       - name: Add the files to the release
         if: github.event_name == 'release'
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release upload "${{ github.event.release.tag_name }}" got/windows/ClaudeSync-Setup.zip got/iphone/ClaudeSync.ipa --clobber
+        run: gh release upload "${{ github.event.release.tag_name }}" got/windows/ClaudeSync-Setup.exe got/iphone/ClaudeSync.ipa --clobber
       - name: Put them on the branch test-build
         if: github.event_name == 'workflow_dispatch'
         run: |

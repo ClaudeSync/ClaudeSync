@@ -22,6 +22,7 @@ struct Ears {
     /// Sent when Windows' taskbar has started again and forgot all icons.
     taskbar: u32,
     quit: u32,
+    show: u32,
 }
 
 pub struct Tray {
@@ -33,7 +34,7 @@ impl Tray {
     pub fn new(window: isize, proxy: EventLoopProxy<UserEvent>) -> Tray {
         let mut tray = Tray { window: HWND(window as *mut _), shown: false };
         // Lives as long as the program.
-        let ears = Box::leak(Box::new(Ears { proxy, taskbar: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }, quit: sys::quit_message() }));
+        let ears = Box::leak(Box::new(Ears { proxy, taskbar: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }, quit: sys::quit_message(), show: sys::show_message() }));
         unsafe {
             let _ = SetWindowSubclass(tray.window, Some(listen), 1, ears as *const Ears as usize);
         }
@@ -111,11 +112,17 @@ unsafe extern "system" fn listen(window: HWND, message: u32, w: WPARAM, l: LPARA
             },
             _ => {}
         },
-        // Starting ClaudeSync a second time shows the window from outside.
-        WM_SHOWWINDOW if w.0 != 0 => tell(UserEvent::Shown),
+        // Something else has made the window visible, such as an older ClaudeSync that was started a second time.
+        // WM_SHOWWINDOW would not do: Windows leaves it out when a maximized window is shown in its normal size.
+        WM_WINDOWPOSCHANGED if unsafe { (*(l.0 as *const WINDOWPOS)).flags }.contains(SWP_SHOWWINDOW) => tell(UserEvent::Shown),
         m if m == ears.taskbar && m != 0 => tell(UserEvent::Taskbar),
         m if m == ears.quit && m != 0 => {
             tell(UserEvent::Leave);
+            return LRESULT(1);
+        }
+        // ClaudeSync was started a second time.
+        m if m == ears.show && m != 0 => {
+            tell(UserEvent::Show);
             return LRESULT(1);
         }
         _ => {}

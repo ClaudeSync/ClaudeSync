@@ -172,10 +172,23 @@ pub fn quit_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("ClaudeSync-quit")) }
 }
 
+/// Asks ClaudeSync to open its window again.
+pub fn show_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("ClaudeSync-show")) }
+}
+
 /// Brings the window of a ClaudeSync that is already open to the front, also if it runs in the background.
 pub fn show_running() -> bool {
     unsafe {
         let Some(hwnd) = running() else { return false };
+        // It opens its own window, because it has to wake the interface in it too. Only the program that was just
+        // started may come to the front, so it passes that on.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let mut known = 0;
+        if SendMessageTimeoutW(hwnd, show_message(), WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 3000, Some(&mut known)).0 != 0 && known == 1 {
+            return true;
+        }
+        // Versions before 2.5.1 do not know the message.
         if !IsWindowVisible(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_SHOW);
         }

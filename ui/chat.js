@@ -1037,7 +1037,7 @@ export function onMessages({ id, chat, messages, helpers }) {
 export function carryOn(p) {
   const talk = code(p).talk.map(([who, text]) => `${who}: ${text}`).join("\n\n");
   Object.assign(p, { kind: "code", style: "app", session: uuid(), begun: false, ...defaults(p.acct), folder: p.folder || defaultFolder(),
-    carry: { title: p.title, text: (talk.length > 60000 ? `(…)\n${talk.slice(-60000)}` : talk).replaceAll("</earlier_chat>", "") } });
+    carry: { title: p.title, text: (talk.length > 60000 ? `(…)\n${talk.slice(-60000)}` : talk).replaceAll("</earlier_chat>", "‹/earlier_chat>") } });
   delete p.chat;
   app.changed();
   focus(p);

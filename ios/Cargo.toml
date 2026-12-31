@@ -1,6 +1,6 @@
 [package]
 name = "claudesync-ios"
-version = "2.5.0"
+version = "2.5.1"
 edition = "2024"
 license = "MIT"
 description = "ClaudeSync on the iPhone: see and steer the Claudes on your own computer"

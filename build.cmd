@@ -23,7 +23,7 @@ set "CC="
 set "CFLAGS="
 set "PATH=%T%\cargo\bin;%T%\mingw64\bin;%SystemRoot%\System32;%SystemRoot%"
 
-set "RUST=1.101.0"
+set "RUST=1.100.1"
 set "RUSTUP_URL=https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-pc-windows-gnu/rustup-init.exe"
 set "RUSTUP_SHA=f6289656ce42e1099f3cbc6f10ef6321dfde54773faf599dd36fd3b1f07d9103"
 set "GCC_URL=https://github.com/brechtsanders/winlibs_mingw/releases/download/16.2.0posix-23.1.3-14.0.0-msvcrt-r3/winlibs-x86_64-posix-seh-gcc-16.2.0-mingw-w64msvcrt-14.0.0-r3.zip"
