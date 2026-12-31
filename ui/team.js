@@ -1,5 +1,6 @@
 // Several of the person's own Claudes work on one task, one after another (for all at once, see crew.js). Each one gets the task and what
 // the others said since its last turn. The number of turns is fixed in advance, and a limit stops the team.
+import { inside as unmarked } from "./crew.js";
 export const HOW = [["live", "Together, live"], ["turns", "Take turns"], ["check", "First one builds, others check"]];
 const LONGEST = 12000;
 
@@ -12,7 +13,7 @@ export function plan(count, rounds, how) {
   return steps;
 }
 const attr = (s) => s.replace(/["<>\s]+/g, " ").trim().slice(0, 80);
-const inside = (s) => s.replaceAll("</team_turn>", "").replaceAll("TEAM DONE", "").trim();
+const inside = (s) => unmarked(s).replaceAll("TEAM DONE", "(done)").trim();
 
 /** The message for one turn. `talk` holds { who, text } of all answers so far. */
 export function prompt({ goal, how, rounds, names, talk, steps, together }, i) {

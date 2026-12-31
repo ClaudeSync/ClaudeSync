@@ -371,14 +371,18 @@ async fn session(
     let mut direct = is_direct(conn);
     on(Event::Status(Status::Connected { direct }));
     let reader = read_all(recv, on);
-    tokio::pin!(reader);
+    // Reading goes on while something large is written. Two sides that both only write would wait for each other forever.
+    let writer = async {
+        while let Some(m) = rx.recv().await {
+            write(&mut send, &m).await?;
+        }
+        anyhow::Ok(())
+    };
+    tokio::pin!(reader, writer);
     loop {
         tokio::select! {
             r = &mut reader => return r,
-            m = rx.recv() => match m {
-                Some(m) => write(&mut send, &m).await?,
-                None => return Ok(()),
-            },
+            r = &mut writer => return r,
             _ = sleep(Duration::from_secs(2)) => {
                 if is_direct(conn) != direct {
                     direct = !direct;

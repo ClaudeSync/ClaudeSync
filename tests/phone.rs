@@ -122,3 +122,41 @@ async fn come_back_after_sleep_and_restart() {
     let (_newer, mut at_newer) = link(&mine, &pc, &net);
     until(&mut at_newer, "newer online", online).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn both_send_a_lot_at_once() {
+    let (_server, net) = relay().await;
+    let (pc, mine) = (SecretKey::generate(), SecretKey::generate());
+    let (door, mut at_pc) = door(&pc, vec![mine.public().to_string()], &net);
+    let (phone, mut at_phone) = link(&mine, &pc, &net);
+    until(&mut at_phone, "online", online).await;
+    until(&mut at_pc, "there", |e| matches!(e, DoorEvent::Online { .. })).await;
+    const COUNT: usize = 6;
+    for _ in 0..COUNT {
+        phone.send(json!("p".repeat(2 << 20)));
+        door.send(None, json!("c".repeat(2 << 20)));
+    }
+    tokio::join!(
+        async { for _ in 0..COUNT { until(&mut at_pc, "a picture while sending", |e| matches!(e, DoorEvent::Msg { .. })).await; } },
+        async { for _ in 0..COUNT { until(&mut at_phone, "a page while sending", |e| matches!(e, LinkEvent::Msg(_))).await; } },
+    );
+}
+
+/// A phone that knows the code but never says goodbye.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_belongs_to_the_first_phone() {
+    let (_server, net) = relay().await;
+    let (pc, first, code) = (SecretKey::generate(), SecretKey::generate(), new_code());
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let me = Computer { id: pc.public().to_string(), name: "Desk".into() };
+    let _pairing = Pairing::start(&code, me.clone(), net.clone(), move |p| { let _ = tx.send(p); });
+    // Cut off as soon as the computer knows it, before the answer is confirmed.
+    tokio::select! {
+        _ = pair(&code, &first, "First", &net) => {}
+        p = rx.recv() => assert_eq!(p.unwrap().id, first.public().to_string()),
+    }
+    while rx.try_recv().is_ok() {}
+    let other = SecretKey::generate();
+    assert!(timeout(Duration::from_secs(20), pair(&code, &other, "Other", &net)).await.map_or(true, |r| r.is_err()));
+    assert!(rx.try_recv().is_err(), "nobody else gets in with it");
+}

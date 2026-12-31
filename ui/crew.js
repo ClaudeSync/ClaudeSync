@@ -34,8 +34,9 @@ export function serve(m, call) {
 // ---------------------------------------------------------------- What they read
 
 const attr = (s) => String(s).replace(/["<>\s]+/g, " ").trim().slice(0, 80);
-/** Nobody can close or fake one of the marks that say who wrote something. */
-const inside = (s) => String(s ?? "").replace(/<\/?team_[a-z]+[^>]*>/gi, "").trim();
+/** Nobody can close or fake one of the marks that say who wrote something. Their first sign is changed, not taken out:
+    without the part in the middle, the rest could become a mark again. */
+export const inside = (s) => String(s ?? "").replace(/<(?=[\s/]*team_)/gi, "‹").trim();
 const cut = (s, most) => { s = inside(s); return s.length > most ? `${s.slice(0, most)}…` : s; };
 const line = (s, most = 160) => cut(s, most * 2).replace(/\s+/g, " ").slice(0, most);
 const list = (names) => names.map((n) => `"${n}"`).join(", ");

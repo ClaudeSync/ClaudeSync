@@ -525,6 +525,8 @@ mod tests {
         let mut f = fs::File::create(project.join(format!("{A}.jsonl"))).unwrap();
         for l in &lines { writeln!(f, "{l}").unwrap(); }
         writeln!(f, "{{broken").unwrap();
+        // Windows may write down the time of the last change only later, while the file is still open.
+        f.set_modified(SystemTime::now()).unwrap();
         fs::write(project.join(format!("{B}.jsonl")), "{\"type\":\"last-prompt\"}\n").unwrap();
         fs::write(project.join("notes.jsonl"), "{}").unwrap();
 

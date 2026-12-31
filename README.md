@@ -9,8 +9,8 @@ Unofficial and free: not made by or affiliated with Anthropic.
 
 ## Installing
 
-1. Extract the zip and double-click `ClaudeSync-Setup.exe`. Windows may show "Windows protected your PC" because the
-   file is not signed (signing costs money): choose **More info**, then **Run anyway**.
+1. Download `ClaudeSync-Setup.exe` and double-click it. The browser may ask whether to keep the file, and Windows may show
+   "Windows protected your PC", because it is not signed (signing costs money): choose **More info**, then **Run anyway**.
 2. Choose **Install**, or **Run without installing**. No administrator rights are needed.
 3. A short tour explains everything. The question mark at the top right brings it back.
 
@@ -66,6 +66,14 @@ Good to know:
 - Whoever holds the unlocked phone can use your Claudes. If you lose it, remove it on the computer with the little phone.
   "Bypass" can only be turned on at the computer.
 - claude.ai chats open in Claude's own app, and chats in the terminal style can be switched to the app style.
+
+## Windows
+
+**New window** on the left opens an empty window with chats of its own, for example one for work and one for home. The
+tabs at the top switch between them. Only one is on the screen, but the chats in the others go on working, and a dot on the
+tab shows when they are at work or need you. Each window remembers its chats and how they are arranged, also after ClaudeSync
+was quit. The dots on a tab rename or close the window; to move a chat, drag it by its title onto another tab. Broadcast,
+Multi-prompt and new teams use the chats of the window you see. The task board, the workshop and the iPhone show all chats.
 
 ## Model, effort and modes
 

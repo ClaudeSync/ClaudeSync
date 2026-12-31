@@ -313,6 +313,7 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/xterm/xterm.css" => ("text/css; charset=utf-8", include_bytes!("../ui/xterm/xterm.css")),
         "/phone.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/phone.js")),
         "/grid.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/grid.js")),
+        "/windows.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/windows.js")),
         "/fonts/sans.woff2" => ("font/woff2", include_bytes!("../ui/fonts/sans.woff2")),
         "/fonts/sans-ext.woff2" => ("font/woff2", include_bytes!("../ui/fonts/sans-ext.woff2")),
         "/fonts/serif.woff2" => ("font/woff2", include_bytes!("../ui/fonts/serif.woff2")),
