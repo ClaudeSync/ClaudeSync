@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::Path, time::Duration};
 use url::Url;
 
-const SOURCE: &str = "https://api.github.com/repos/jakedev2/ClaudeSync/releases/latest";
+const SOURCE: &str = "https://api.github.com/repos/ClaudeSync/ClaudeSync/releases/latest";
 pub const SETUP: &str = "ClaudeSync-Setup.exe";
 const APP: &str = "ClaudeSync.ipa";
 /// Nothing we ever publish is as large as this.

@@ -882,7 +882,7 @@ function notify(text, bad = false) {
 }
 /** The card above the person's name: a new version, or that this one is new. */
 function drawUpdate() {
-  const { ready: now, newer, release, installed, from } = upd, page = release?.page || "https://github.com/jakedev2/ClaudeSync/releases";
+  const { ready: now, newer, release, installed, from } = upd, page = release?.page || "https://github.com/ClaudeSync/ClaudeSync/releases";
   const what = now ? `ready ${now}` : newer && !installed ? `out ${release.version}` : from ? `new ${version}` : "";
   $("update").hidden = !what || updSeen === what;
   const news = () => h("button", { type: "button", class: "link", onclick: () => post("external", { url: page }) }, "What is new");
