@@ -22,6 +22,8 @@ xcrun simctl launch "$device" com.apple.Preferences >/dev/null; until_line "$out
 sleep 2; xcrun simctl launch "$device" $id >/dev/null; for _ in $(seq 25); do [ "$(grep -c '^online' "$out/desk.log")" -ge 2 ] && break; sleep 1; done
 [ "$(grep -c '^online' "$out/desk.log")" -ge 2 ] && say "ok   comes back" || say "FAIL did not come back"; sleep 2; xcrun simctl io "$device" screenshot "$out/back.png" >/dev/null 2>&1
 tour second second
+# Older iPhones have no glass of their own: the bar that the page draws instead.
+SIMCTL_CHILD_CLAUDESYNC_GLASS=page tour third second
 # What the camera does with the code. The question "Open in ClaudeSync?" is the system's.
 xcrun simctl openurl "$device" "claudesync://pair/7K2QD-ABCDE-FGH12-34567"; sleep 4; xcrun simctl io "$device" screenshot "$out/camera.png" >/dev/null 2>&1
 sips -Z 900 "$out"/*.png >/dev/null 2>&1; exit $failed

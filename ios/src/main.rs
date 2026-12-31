@@ -52,6 +52,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
 struct App {
     _window: Window,
     page: WebView,
+    /// The system's own bar at the bottom, where it is made of glass.
+    bar: Option<sys::Bar>,
     ready: bool,
     /// A code that came in before the page was there.
     code: Option<String>,
@@ -59,7 +61,11 @@ struct App {
 
 impl App {
     fn new(target: &EventLoopWindowTarget<Do>, proxy: &EventLoopProxy<Do>) -> Result<App> {
-        let window = WindowBuilder::new().with_title("ClaudeSync").with_inner_size(tao::dpi::LogicalSize::new(390.0, 844.0)).build(target)?;
+        let window = WindowBuilder::new().with_title("ClaudeSync");
+        // On the iPhone the window is as large as the screen, but only if nobody asks for a size.
+        #[cfg(not(target_os = "ios"))]
+        let window = window.with_inner_size(tao::dpi::LogicalSize::new(390.0, 844.0));
+        let window = window.build(target)?;
         let asked = proxy.clone();
         let builder = WebViewBuilder::new()
             .with_background_color((31, 30, 29, 255))
@@ -75,7 +81,8 @@ impl App {
             .with_ipc_handler(move |request| { let _ = asked.send_event(Do::Asked(request.into_body())); })
             .with_url("app://localhost/index.html");
         let page = sys::build(builder, &window, proxy)?;
-        Ok(App { _window: window, page, ready: false, code: None })
+        let bar = sys::Bar::new(&page, proxy);
+        Ok(App { _window: window, page, bar, ready: false, code: None })
     }
 
     fn tell(&self, event: &Value) {
@@ -90,7 +97,15 @@ impl App {
             "copy" => sys::copy(field("text")),
             // Only the tests in the simulator use this.
             "log" => println!("{}", field("text")),
+            "bar" => if let Some(bar) = &self.bar {
+                bar.show(ask["shown"] == true, ask["tab"].as_u64().unwrap_or(0) as usize, ask["badge"].as_u64().unwrap_or(0));
+            },
+            #[cfg(any(target_abi = "sim", target_env = "sim"))]
+            "press" => println!("{}", if self.bar.as_ref().is_some_and(|b| b.press(ask["tab"].as_u64().unwrap_or(0) as usize)) { "ok   the bar takes the tap" } else { "FAIL the bar does not take the tap" }),
             "ready" => {
+                if self.bar.is_some() {
+                    self.tell(&json!({ "ev": "native" }));
+                }
                 pocket.command(text);
                 if !std::mem::replace(&mut self.ready, true) && let Some(code) = self.code.take() {
                     self.tell(&json!({ "ev": "code", "code": code }));

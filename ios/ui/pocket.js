@@ -87,6 +87,8 @@ const on = {
   pair_failed({ why }) { pairing = { ...pairing, busy: false, why }; render(); },
   forgotten() { computer = S = B = past = null; pairing = null; back(); render(); },
   problem({ message }) { notify(message, true); },
+  native() { native = true; told = ""; document.body.classList.add("native"); tellBar(); },
+  tab({ tab: n }) { if (TABS[n]) pickTab(TABS[n][0]); },
 };
 window.receive = (e) => on[e.ev]?.(e);
 
@@ -116,18 +118,59 @@ function render() {
   const first = !computer || !!pairing;
   $("pair").hidden = !first;
   $("home").hidden = first;
-  if (first) { shop.show(false); return drawPair(); }
+  if (first) { shop.show(false); tellBar(); return drawPair(); }
   drawHead();
   for (const [id] of TABS) $(`t-${id}`).hidden = id !== tab;
   const needs = (S?.chats || []).filter((c) => c.kind === "code" && c.mood === "waiting");
-  draw($("nav"), [tab, needs.length, B?.notes.do.length], () => TABS.map(([id, i, label]) => h("button", { type: "button", role: "tab", "aria-selected": String(id === tab), onclick: () => { tab = id; post("prefs", { prefs: { tab } }); if (id === "past") loadPast(); render(); } },
-    icon(i), label, id === "chats" && needs.length > 0 && h("i", {}, String(needs.length)))));
+  drawBar(needs.length);
   if (tab === "chats") drawChats(needs); else if (tab === "board") drawBoard(); else drawPast();
   const playing = tab === "chats" && !view && !!S?.cast.length;
   $("shop").hidden = !S?.cast.length;
   shop.show(playing);
   if (S) shop.cast(S.cast);
   if (view) drawChat();
+  tellBar();
+}
+function pickTab(id) {
+  if (id !== tab) { tab = id; post("prefs", { prefs: { tab } }); }
+  if (id === "past") loadPast();
+  render();
+}
+const bar = $("nav"), lens = $("lens"), at = () => TABS.findIndex(([id]) => id === tab);
+function drawBar(needs) {
+  draw(bar.lastChild, [tab, needs], () => TABS.map(([id, i, label]) => h("button", { type: "button", role: "tab", "aria-selected": String(id === tab), onclick: () => pickTab(id) },
+    icon(i), label, id === "chats" && needs > 0 && h("i", {}, String(needs)))));
+  if (lens._at !== at() && !bar.classList.contains("held")) {
+    lens.classList.remove("go");
+    if (lens._at !== undefined) { lens.offsetWidth; lens.classList.add("go"); }
+    lens._at = at();
+    lens.style.setProperty("--at", at());
+  }
+}
+/** The drop follows the finger, and the page changes where it is let go. */
+let hold = null;
+bar.addEventListener("pointerdown", (ev) => { hold = { x: ev.clientX, id: ev.pointerId }; bar.classList.add("held"); });
+bar.addEventListener("pointermove", (ev) => {
+  if (hold?.id !== ev.pointerId || (!hold.on && Math.abs(ev.clientX - hold.x) < 8)) return;
+  if (!hold.on) { hold.on = true; bar.setPointerCapture(ev.pointerId); }
+  const r = bar.getBoundingClientRect();
+  hold.at = Math.max(0, Math.min(TABS.length - 1, ((ev.clientX - r.left) / r.width) * TABS.length - 0.5));
+  lens.style.setProperty("--at", hold.at);
+});
+for (const end of ["pointerup", "pointercancel"]) addEventListener(end, (ev) => {
+  if (hold?.id !== ev.pointerId) return;
+  const to = hold.on && end === "pointerup" ? TABS[Math.round(hold.at)][0] : null;
+  hold = null;
+  bar.classList.remove("held");
+  lens.style.setProperty("--at", at());
+  if (to) pickTab(to);
+});
+/** With the system's own bar in place of ours: tells it what to show. It lies over the page, so it goes when something covers the page. */
+let native = false, told = "";
+function tellBar() {
+  if (!native) return;
+  const now = { shown: !$("home").hidden && !view && !sheeted && !menu.box() && !document.body.classList.contains("typing"), tab: at(), badge: (S?.chats || []).filter((c) => c.kind === "code" && c.mood === "waiting").length };
+  if (told !== (told = JSON.stringify(now))) post("bar", now);
 }
 function drawHead() {
   $("head").firstChild.textContent = { chats: "ClaudeSync", board: "Task board", past: "Past chats" }[tab];
@@ -506,13 +549,13 @@ function options() {
 // ---------------------------------------------------------------- Sheets and messages from above
 
 let sheeted = null;
-function sheet(build, watch) { menu.close(); sheeted = { build, watch, last: JSON.stringify(watch?.()) }; $("sheet").hidden = $("veil").hidden = false; drawSheet(); $("sheet").scrollTop = 0; }
+function sheet(build, watch) { menu.close(); sheeted = { build, watch, last: JSON.stringify(watch?.()) }; $("sheet").hidden = $("veil").hidden = false; drawSheet(); $("sheet").scrollTop = 0; tellBar(); }
 function drawSheet() { $("sheet").replaceChildren(...sheeted.build().flat(Infinity).filter(Boolean)); }
-function closeSheet() { if (!sheeted) return; sheeted = null; document.activeElement?.blur(); $("sheet").hidden = true; $("veil").hidden = true; }
+function closeSheet() { if (!sheeted) return; sheeted = null; document.activeElement?.blur(); $("sheet").hidden = true; $("veil").hidden = true; tellBar(); }
 const closer = (label) => h("button", { type: "button", class: "soft wide", onclick: closeSheet }, label);
 $("veil").onclick = () => { closeSheet(); menu.close(); };
 let veil;
-menu.watch(() => { clearTimeout(veil); if (menu.box()) $("veil").hidden = false; else veil = setTimeout(() => { if (!sheeted && !menu.box()) $("veil").hidden = true; }, 280); });
+menu.watch(() => { clearTimeout(veil); tellBar(); if (menu.box()) $("veil").hidden = false; else veil = setTimeout(() => { if (!sheeted && !menu.box()) $("veil").hidden = true; }, 280); });
 
 let noticeTimer;
 function notify(text, bad = false, act = null) {
@@ -539,6 +582,7 @@ function fit() {
   document.documentElement.style.setProperty("--kb", typing ? `${kb}px` : "0px");
   $("sheet").classList.toggle("lift", typing);
   document.body.classList.toggle("typing", typing);
+  tellBar();
   scrollTo(0, 0);
   if (view && !view.away) toEnd();
 }

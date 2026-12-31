@@ -41,6 +41,7 @@ page. On claude.ai use "Continue with email": Google may refuse to sign in insid
 
 The iPhone app shows the chats, limits, workshop, task board and past chats of your computer. You can write to your
 Claudes, send them photos, give or refuse your OK, change mode and model, start and stop. It needs iOS 16.4 or newer.
+From iOS 26 on, its bar is made of Apple's Liquid Glass; older versions get a similar one.
 
 **Putting it on the iPhone.** It is not in the App Store, so it is "sideloaded" with your own Apple ID, for example from
 Windows with [Sideloadly](https://sideloadly.io):

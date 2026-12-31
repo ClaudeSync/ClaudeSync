@@ -22,7 +22,7 @@ wry = "0.58"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["block2", "NSArray", "NSDictionary", "NSNotification", "NSOperation", "NSString", "NSURL", "NSValue", "NSError"] }
-objc2-ui-kit = { version = "0.3", features = ["block2", "UIApplication", "UIDevice", "UIPasteboard", "UIResponder", "UIScene", "UIOpenURLContext"] }
+objc2-ui-kit = { version = "0.3", features = ["block2", "UIApplication", "UIBarCommon", "UIBarItem", "UIColor", "UIDevice", "UIEvent", "UIImage", "NSLayoutAnchor", "NSLayoutConstraint", "UIOpenURLContext", "UIPasteboard", "UIResponder", "UIScene", "UITabBar", "UITabBarItem", "UIView"] }
 
 [profile.dev]
 debug = false

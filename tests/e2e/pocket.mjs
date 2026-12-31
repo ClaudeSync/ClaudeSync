@@ -172,6 +172,17 @@ await until("a new note hangs on both boards", async () => (await text("#t-board
 await ph.locator(".sticky").first().click(); await wait(200); await shot("15-note"); await ph.locator("#sheet .line", { hasText: "Personal" }).first().click(); await until("giving it to a Claude starts it", () => last((x) => x.cmd === "say" && x.message?.type === "user")?.message.message.content[0].text?.startsWith("Write the imprint"));
 await ph.locator(".bhead .seg button").nth(1).click(); await until("then it is being done", async () => (await text("#t-board .pile")).includes("Write the imprint")); await ph.locator(".bhead .seg button").nth(2).click(); await until("finished ones are there too", async () => (await ph.locator(".sticky.in-done").count()) >= 1);
 
+// ---- The bar of glass
+const bar = await ph.locator("#nav").boundingBox(), lens = () => ph.locator("#lens").boundingBox(), third = bar.width / 3, y = bar.y + bar.height / 2;
+await ph.mouse.move(bar.x + third * 1.5, y); await ph.mouse.down(); await ph.mouse.move(bar.x + third * 2, y, { steps: 4 }); await wait(150); const mid = await lens(); await shot("17-glass-drag");
+ok("the drop follows the finger", Math.abs(mid.x + mid.width / 2 - (bar.x + third * 2)) < 8, JSON.stringify([mid, bar])); ok("and the page waits for it to be let go", !(await ph.locator("#t-board").isHidden()));
+await ph.mouse.move(bar.x + third * 2.6, y, { steps: 3 }); await ph.mouse.up(); await wait(550); ok("then it changes", !(await ph.locator("#t-past").isHidden()) && Math.abs((await lens()).x - (bar.x + 4 + ((bar.width - 8) / 3) * 2)) < 2);
+await ph.click("#nav button:nth-child(1)"); await wait(500); await ph.evaluate(() => { document.querySelector("#t-chats").scrollTop = 90; }); await shot("18-glass"); await ph.evaluate(() => { document.querySelector("#t-chats").scrollTop = 1e6; }); await wait(100);
+ok("the end of the list comes out from under it", await ph.evaluate(() => [...document.querySelectorAll("#t-chats .line")].at(-1).getBoundingClientRect().bottom < document.querySelector("#nav").getBoundingClientRect().top)); await shot("19-glass-end");
+await toPhone({ ev: "native" }); const told = () => phonePosts.findLast((x) => x.cmd === "bar"); await until("the system's bar takes over", async () => told()?.shown === true && told().tab === 0 && await ph.locator("#nav").isHidden(), () => JSON.stringify(told()));
+await toPhone({ ev: "tab", tab: 1 }); ok("a tap on it changes the page", !(await ph.locator("#t-board").isHidden()) && told().tab === 1); await ph.locator(".bhead .icon").click(); await wait(100); ok("it makes room for what comes up from below", told().shown === false); await ph.locator("#sheet .soft").click(); await wait(100); ok("and comes back", told().shown === true);
+await toPhone({ ev: "tab", tab: 0 }); await ph.locator(".acc .line").first().click(); await wait(100); ok("a chat has the whole screen", told().shown === false); await ph.click("#chead .icon"); await wait(350); ok("the bar is there again after it", told().shown === true); await ph.evaluate(() => document.body.classList.remove("native"));
+
 // ---- Lost and found
 on = false; await toPhone({ ev: "link", link: { state: "connecting", network: true } }); await toPc({ ev: "phones", list: [{ id: "ph1", name: "iPhone", since: Date.now(), on: false }] });
 ok("says that it looks for the computer", (await text("#lost")).includes("Looking for SAMS-PC")); await ph.click("#nav button:nth-child(1)"); await shot("16-lost");
