@@ -57,11 +57,11 @@ jobs:
       - name: Build
         run: |
           set -o pipefail; mkdir -p ios/dist; rustup toolchain install "$RUST" --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim; rustup default "$RUST"
-          { ios/build.sh && ios/build.sh sim && cargo build --example desk --example relay; } 2>&1 | tee ios/dist/build.log || { grep -A12 -E '^error|ld: |Undefined' ios/dist/build.log | head -60 | while IFS= read -r l; do echo "$l"; done > err.txt; echo "::error title=Build::$(python3 -c 'print(open("err.txt").read()[:3500].replace("%","%25").replace("\n","%0A"))')"; exit 1; }
+          { bash ios/build.sh && bash ios/build.sh sim && cargo build --example desk --example relay; } 2>&1 | tee ios/dist/build.log || { grep -A12 -E '^error|ld: |Undefined' ios/dist/build.log | head -60 | while IFS= read -r l; do echo "$l"; done > err.txt; echo "::error title=Build::$(python3 -c 'print(open("err.txt").read()[:3500].replace("%","%25").replace("\n","%0A"))')"; exit 1; }
           mkdir -p dist; cp ios/dist/ClaudeSync.ipa dist/
       - name: Try it in the simulator
         run: |
-          xcrun simctl bootstatus "$SIM" -b >/dev/null; code=0; ios/test.sh "$SIM" || code=$?
+          xcrun simctl bootstatus "$SIM" -b >/dev/null; code=0; bash ios/test.sh "$SIM" || code=$?
           { echo '```'; cat ios/dist/test/result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Simulator::$(python3 -c 'print(open("ios/dist/test/result.txt").read()[:3500].replace("%","%25").replace("\n","%0A"))')"
           exit $code
