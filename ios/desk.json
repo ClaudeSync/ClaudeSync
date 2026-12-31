@@ -2,10 +2,10 @@
  "now": 1798687737997,
  "s": {
   "v": 1,
-  "app": "2.6.0",
+  "app": "2.6.1",
   "update": {
    "version": "99.0.0",
-   "page": "https://github.com/jakedev2/ClaudeSync/releases/latest"
+   "page": "https://github.com/ClaudeSync/ClaudeSync/releases/latest"
   },
   "me": {
    "name": "Sam",
