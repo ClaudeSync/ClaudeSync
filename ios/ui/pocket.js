@@ -1,6 +1,6 @@
 // ClaudeSync on the phone: shows what is on the person's own computer and passes on what they do. The computer does
 // the work; nothing of it is kept here.
-import { $, post, h, icon, iconButton, draw, seg, clock, ago, plural, elapsed, COLORS } from "./dom.js";
+import { $, post, h, icon, iconButton, draw, seg, clock, ago, plural, elapsed, newer, COLORS } from "./dom.js";
 import { critter } from "./critter.js";
 import { markdown, copyButton, onLink } from "./markdown.js";
 import { modeButton, modelButton, modeName } from "./modes.js";
@@ -11,6 +11,8 @@ import * as shop from "./workshop.js";
 
 /** S and B are the computer's lists and board as it told them last. */
 let S = null, B = null, computer = null, version = "", link = { state: "connecting", network: true }, skew = 0, lastSeen = 0;
+/** The version whose message was put away on this phone. */
+let later = "";
 let tab = "chats", picked = "", past = null, find = "", which = "", shownPast = 80, pairing = null;
 /** The open chat: { id, sub, blocks: id -> { m, el }, older, away }. */
 let view = null;
@@ -71,6 +73,7 @@ const on = {
     ({ version } = e);
     computer = e.computer;
     tab = ["chats", "board", "past"].includes(e.prefs?.tab) ? e.prefs.tab : "chats";
+    later = e.prefs?.later || "";
     render();
   },
   link({ link: now }) {
@@ -131,8 +134,9 @@ function render() {
   if (view) drawChat();
   tellBar();
 }
+const keep = () => post("prefs", { prefs: { tab, later } });
 function pickTab(id) {
-  if (id !== tab) { tab = id; post("prefs", { prefs: { tab } }); }
+  if (id !== tab) { tab = id; keep(); }
   if (id === "past") loadPast();
   render();
 }
@@ -172,7 +176,23 @@ function tellBar() {
   const now = { shown: !$("home").hidden && !view && !sheeted && !menu.box() && !document.body.classList.contains("typing"), tab: at(), badge: (S?.chats || []).filter((c) => c.kind === "code" && c.mood === "waiting").length };
   if (told !== (told = JSON.stringify(now))) post("bar", now);
 }
+/** An app that does not come from the App Store cannot update itself. It can only say that there is a new one. */
+const fresher = () => (newer(S?.update?.version, version) ? S.update : null);
+function drawUpdate() {
+  const x = fresher();
+  $("update").hidden = !x || later === x.version;
+  draw($("update"), [x?.version], () => x && [h("span", {}, h("b", {}, `ClaudeSync ${x.version} is out`), `This phone has ${version}.`), h("i", {}, "Update")]);
+}
+$("update").onclick = () => aboutUpdate();
+function aboutUpdate() {
+  const x = fresher();
+  if (x) sheet(() => [h("h3", {}, `Update to ${x.version}`),
+    h("p", {}, "Apps from outside the App Store cannot update themselves. Download ClaudeSync.ipa and install it the way you installed this app, without deleting this one first. Your phone then stays connected."),
+    h("button", { type: "button", class: "primary wide", onclick: () => { closeSheet(); post("open", { url: x.page }); } }, "Open the download page"),
+    h("button", { type: "button", class: "soft wide", onclick: () => { later = x.version; keep(); closeSheet(); render(); } }, "Not this version")]);
+}
 function drawHead() {
+  drawUpdate();
   $("head").firstChild.textContent = { chats: "ClaudeSync", board: "Task board", past: "Past chats" }[tab];
   const el = $("link");
   el.className = online() ? "on" : link.state === "refused" ? "off" : "";
@@ -187,6 +207,7 @@ $("link").onclick = () => sheet(() => [h("h3", {}, computer),
   h("p", {}, online() ? (link.direct ? "Connected directly." : "Connected through a relay, which cannot read anything.") : link.state === "refused" ? "This computer does not know this phone any more." : "Not connected. The computer has to be on, with ClaudeSync running. It may run in the background."),
   !online() && link.state !== "refused" && h("button", { type: "button", class: "primary wide", onclick: () => { closeSheet(); post("retry"); } }, "Try again now"),
   h("button", { type: "button", class: link.state === "refused" ? "primary wide" : "danger wide", onclick: () => { closeSheet(); post("forget"); } }, link.state === "refused" ? "Connect again" : "Disconnect this phone"),
+  fresher() && h("button", { type: "button", class: "soft wide", onclick: aboutUpdate }, `Update to ${fresher().version}`),
   h("p", {}, `ClaudeSync ${version}. Unofficial: not made by or affiliated with Anthropic.`)]);
 
 const blank = (mood, title, text, ...rest) => h("div", { class: "blank" }, critter(COLORS[0], mood, 84), h("h3", {}, title), text && h("p", {}, text), rest);

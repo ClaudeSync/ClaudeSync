@@ -6,3 +6,4 @@ pub mod pocket;
 pub mod policy;
 pub mod room;
 pub mod store;
+pub mod update;

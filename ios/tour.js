@@ -17,6 +17,7 @@
     log(`ok   the bar is ${native() ? "the system's glass" : "drawn by the page"}`); await document.fonts.ready; log(`${document.fonts.check('16px "Hanken Grotesk"') ? "ok  " : "FAIL"} its own fonts`); await shot("1-connect");
     const x = $("#pair input"); x.value = "7K2QD-ABCDE-FGH12-34567"; x.dispatchEvent(new Event("input", { bubbles: true })); tap("#pair .primary");
     await until("connected with the code", has("#t-chats", "Work")); await wait(4500); await shot("2-chats"); $("#t-chats").scrollTop = 70; await shot("2-glass"); $("#t-chats").scrollTop = 0;
+    await until("a newer version is announced", has("#update", "99.0.0")); tap("#update"); await until("and how to get it", has("#sheet", "ClaudeSync.ipa")); await shot("2-update"); tap("#sheet .soft"); await until("the message can be put away", () => $("#update").hidden);
     tap(".acc .meter"); await until("the limits", has("#sheet", "5-hour limit")); await shot("3-limits"); tap("#sheet .soft");
     tap(".acc .line"); await until("a chat opens", has("#inner", "friendlier")); await shot("4-chat"); tap("#chead .icon"); await wait(500);
     tap("#accounts .acc:nth-child(2) .line"); await until("another one too", () => $("#under .go:not(.halt)"));
@@ -24,5 +25,5 @@
     tap("#under .model"); await until("the models", has(".menu", "Opus")); await shot("6-models"); $("#veil").click(); await wait(500); tap("#chead .icon"); await wait(500);
     turn(1); await until("the board", () => $("#t-board .sticky")); await shot("7-board"); turn(2); await until("past chats", () => $("#pastlist .line")); await shot("8-past"); turn(0); await until("back to the chats", () => !$("#t-chats").hidden);
     log("DONE first");
-  } else { await until("remembers its computer and connects", () => $("#link").className === "on" && has("#t-chats", "Work")()); await wait(1500); $("#t-chats").scrollTop = 70; log(`ok   the bar is ${native() ? "the system's glass" : "drawn by the page"}`); await shot(native() ? "9-again" : "9-glass-page"); log("DONE second"); }
+  } else { await until("remembers its computer and connects", () => $("#link").className === "on" && has("#t-chats", "Work")()); await wait(1500); log(`${$("#update").hidden ? "ok  " : "FAIL"} the message stays away`); $("#t-chats").scrollTop = 70; log(`ok   the bar is ${native() ? "the system's glass" : "drawn by the page"}`); await shot(native() ? "9-again" : "9-glass-page"); log("DONE second"); }
 })();

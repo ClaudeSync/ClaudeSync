@@ -1,6 +1,6 @@
 [package]
 name = "claudesync"
-version = "2.5.1"
+version = "2.6.0"
 edition = "2024"
 license = "MIT"
 description = "Side-by-side Claude.ai accounts with private peer-to-peer collaboration"
@@ -11,6 +11,9 @@ data-encoding = "2"
 iroh = { version = "1.7", default-features = false, features = ["tls-ring", "portmapper"] }
 qrcodegen = "1.8"
 rand = "0.10"
+# Both are there for iroh anyway. The updater uses them, too.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
