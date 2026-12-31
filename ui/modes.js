@@ -70,10 +70,11 @@ export function modelOf(p, a) {
   return found || { value: p.model, name: p.model, hint: "", efforts: EVERY, auto: true };
 }
 
-export function modeButton(p, a, pick) {
+/** `away` is true on the phone, where nobody can switch off all checks. */
+export function modeButton(p, a, pick, away = false) {
   const can = modelOf(p, a).auto;
   const el = menu.drop("What Claude may do", modeName(p.mode), (at) => menu.open(at, [{ value: p.mode, pick,
-    items: MODES.map((m) => (m.value === "auto" && !can ? { ...m, off: true, hint: "Not available with this model" } : m)) }], "What Claude may do"), `mode ${p.mode}`);
+    items: MODES.map((m) => (m.value === "auto" && !can ? { ...m, off: true, hint: "Not available with this model" } : away && m.value === BYPASS ? { ...m, off: true, hint: "Only at your computer" } : m)) }], "What Claude may do"), `mode ${p.mode}`);
   return el;
 }
 export function modelButton(p, a, setModel, setEffort) {

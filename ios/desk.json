@@ -1,0 +1,387 @@
+{
+ "now": 1798687737997,
+ "s": {
+  "v": 1,
+  "app": "2.5.0",
+  "me": {
+   "name": "Sam",
+   "color": "#d97757"
+  },
+  "folders": [
+   "C:\\Users\\Sam\\my-website",
+   "C:\\Users\\Sam\\recipes",
+   "C:\\Users\\Sam\\Documents",
+   "C:\\Users\\Sam\\Desktop"
+  ],
+  "accounts": [
+   {
+    "id": "a1",
+    "label": "Work",
+    "color": "#d97757",
+    "mood": "waiting",
+    "ready": true,
+    "plan": "max",
+    "models": [],
+    "pick": {
+     "mode": "acceptEdits",
+     "model": "claude-opus-5-6",
+     "effort": ""
+    },
+    "usage": {
+     "state": "ok",
+     "at": 1798687728296,
+     "rows": [
+      {
+       "key": "five_hour",
+       "name": "5-hour limit",
+       "used": 42,
+       "resets": 1798695648295
+      },
+      {
+       "key": "seven_day",
+       "name": "Weekly limit",
+       "used": 81,
+       "resets": 1798903728295
+      }
+     ]
+    }
+   },
+   {
+    "id": "a2",
+    "label": "Personal",
+    "color": "#7ea6d9",
+    "mood": "ready",
+    "ready": true,
+    "plan": "pro",
+    "models": [],
+    "pick": {
+     "mode": "default",
+     "model": "",
+     "effort": ""
+    },
+    "usage": {
+     "state": "ok",
+     "at": 1798687728421,
+     "rows": [
+      {
+       "key": "five_hour",
+       "name": "5-hour limit",
+       "used": 12,
+       "resets": 1798695648420
+      },
+      {
+       "key": "seven_day",
+       "name": "Weekly limit",
+       "used": 30,
+       "resets": 1798903728420
+      }
+     ]
+    }
+   },
+   {
+    "id": "a3",
+    "label": "Free one",
+    "color": "#9bbf7a",
+    "mood": "loading",
+    "ready": false,
+    "plan": "",
+    "models": [],
+    "pick": {
+     "mode": "default",
+     "model": "",
+     "effort": ""
+    },
+    "usage": null
+   }
+  ],
+  "chats": [
+   {
+    "id": "p1",
+    "acct": "a1",
+    "kind": "code",
+    "name": "Work 1",
+    "title": "Make the start page friendlier",
+    "mood": "waiting",
+    "words": "Needs your OK",
+    "since": 0,
+    "step": "",
+    "helping": 0,
+    "team": false,
+    "begun": true,
+    "folder": "C:\\Users\\Sam\\my-website",
+    "mode": "acceptEdits",
+    "model": "claude-opus-5-6",
+    "effort": "",
+    "term": false,
+    "ready": true
+   },
+   {
+    "id": "p2",
+    "acct": "a2",
+    "kind": "code",
+    "name": "Personal",
+    "title": "New chat",
+    "mood": "ready",
+    "words": "Ready",
+    "since": 0,
+    "step": "",
+    "helping": 0,
+    "team": false,
+    "begun": false,
+    "folder": "C:\\Users\\Sam\\my-website",
+    "mode": "default",
+    "model": "",
+    "effort": "",
+    "term": false,
+    "ready": true
+   },
+   {
+    "id": "w1",
+    "acct": "a3",
+    "kind": "web",
+    "name": "Free one",
+    "title": "Holiday in Portugal",
+    "mood": "loading",
+    "words": "Loading…",
+    "since": 0,
+    "step": "",
+    "helping": 0,
+    "team": false,
+    "begun": false,
+    "folder": "",
+    "url": "https://claude.ai/chat/22222222-2222-4222-8222-222222222222"
+   },
+   {
+    "id": "p4",
+    "acct": "a1",
+    "kind": "code",
+    "name": "Work 2",
+    "title": "Server logs",
+    "mood": "ready",
+    "words": "Ready",
+    "since": 0,
+    "step": "",
+    "helping": 0,
+    "team": false,
+    "begun": true,
+    "folder": "C:\\Users\\Sam\\my-website",
+    "mode": "default",
+    "model": "",
+    "effort": "",
+    "term": true,
+    "ready": true
+   }
+  ],
+  "cast": [
+   {
+    "id": "p1",
+    "label": "Work 1",
+    "color": "#d97757",
+    "mood": "waiting",
+    "real": true
+   },
+   {
+    "id": "p2",
+    "label": "Personal",
+    "color": "#7ea6d9",
+    "mood": "ready",
+    "real": true
+   },
+   {
+    "id": "w1",
+    "label": "Free one",
+    "color": "#9bbf7a",
+    "mood": "loading",
+    "real": false
+   },
+   {
+    "id": "p4",
+    "label": "Work 2",
+    "color": "#d97757",
+    "mood": "ready",
+    "real": true
+   }
+  ],
+  "team": null,
+  "friend": null
+ },
+ "b": {
+  "notes": {
+   "plan": [
+    {
+     "key": "ndd35db2e599c691f",
+     "own": "dd35db2e599c691f",
+     "loose": true,
+     "title": "New pictures for the start page",
+     "more": "",
+     "busy": false,
+     "hint": "",
+     "col": "plan"
+    },
+    {
+     "key": "nadbbad32c6e68a9a",
+     "own": "adbbad32c6e68a9a",
+     "loose": true,
+     "title": "Write the imprint",
+     "more": "With the new address",
+     "busy": false,
+     "hint": "",
+     "col": "plan"
+    }
+   ],
+   "do": [],
+   "done": [
+    {
+     "key": "j8ad96ae12da6a1c3",
+     "title": "What is this?",
+     "more": "",
+     "who": {
+      "id": "p1",
+      "name": "Work 1",
+      "color": "#d97757"
+     },
+     "busy": false,
+     "hint": "",
+     "col": "done"
+    }
+   ]
+  },
+  "over": "",
+  "bad": false,
+  "talk": []
+ },
+ "page": {
+  "t": "page",
+  "chat": "p1",
+  "sub": "",
+  "order": [
+   "b1",
+   "b3",
+   "b4",
+   "b5",
+   "b10",
+   "b14",
+   "b15",
+   "b16",
+   "b17",
+   "b18"
+  ],
+  "set": {
+   "b1": {
+    "k": "u",
+    "text": "Make the start page friendlier",
+    "tags": []
+   },
+   "b3": {
+    "k": "a",
+    "text": "I'll look at the page first. **One** moment."
+   },
+   "b4": {
+    "k": "s",
+    "icon": "file",
+    "text": "Read index.html",
+    "bad": true,
+    "mark": "ok"
+   },
+   "b5": {
+    "k": "s",
+    "icon": "edit",
+    "text": "Edit index.html",
+    "bad": false,
+    "mark": ""
+   },
+   "b10": {
+    "k": "h",
+    "sub": "h1",
+    "title": "Check the links",
+    "state": "done",
+    "look": "ready",
+    "text": "Finished"
+   },
+   "b14": {
+    "k": "n",
+    "text": "Stopped",
+    "team": false
+   },
+   "b15": {
+    "k": "u",
+    "text": "What is this?",
+    "tags": [
+     "1 picture"
+    ]
+   },
+   "b16": {
+    "k": "a",
+    "text": "A single **orange** pixel.\n\n```js\nconst colour = '#d97757';\n```\n\nSee [the page](https://example.org/)."
+   },
+   "b17": {
+    "k": "q",
+    "id": "r5",
+    "ask": "Change contact.html?",
+    "icon": "edit",
+    "from": "",
+    "diff": [
+     [
+      "<button>Send</button>",
+      "<button>Send message</button>"
+     ]
+    ],
+    "plan": null,
+    "todo": null,
+    "body": null,
+    "isPlan": false,
+    "auto": false,
+    "always": "",
+    "file": "C:\\Users\\Sam\\my-website\\contact.html",
+    "about": "",
+    "touches": ""
+   },
+   "b18": {
+    "k": "w",
+    "text": "Waiting for your OK"
+   }
+  },
+  "add": {},
+  "older": false,
+  "n": 1,
+  "first": true
+ },
+ "past": [
+  {
+   "id": "33333333-3333-4333-8333-333333333333",
+   "acct": "a1",
+   "kind": "code",
+   "title": "Fix the contact form",
+   "at": 1798684128423,
+   "folder": "C:\\Users\\Sam\\my-website",
+   "open": ""
+  },
+  {
+   "id": "22222222-2222-4222-8222-222222222222",
+   "acct": "a3",
+   "kind": "web",
+   "title": "Holiday in Portugal",
+   "at": 1798601328118,
+   "folder": "",
+   "open": "w1"
+  },
+  {
+   "id": "44444444-4444-4444-8444-444444444444",
+   "acct": "a1",
+   "kind": "code",
+   "title": "Sort the holiday photos",
+   "at": 1798428528423,
+   "folder": "C:\\Users\\Sam\\Pictures",
+   "open": ""
+  },
+  {
+   "id": "55555555-5555-4555-8555-555555555555",
+   "acct": "a2",
+   "kind": "read",
+   "title": "Bread without kneading",
+   "at": 1797910128423,
+   "folder": "",
+   "open": ""
+  }
+ ]
+}

@@ -1,0 +1,55 @@
+# Builds the iPhone app on a Mac of GitHub and tries it in the simulator. Runs for version tags, or by hand.
+# A Mac counts ten times against the free minutes of a private repository, so it does not run for every change.
+name: iPhone app
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+concurrency:
+  group: iphone
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            ios/target
+          key: iphone-${{ hashFiles('Cargo.lock', 'ios/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: iphone-${{ hashFiles('Cargo.lock', 'ios/Cargo.lock') }}-
+      - name: Start a simulator
+        run: |
+          xcodebuild -version
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for r in sorted(d) if "iOS" in r for x in d[r] if x["name"].startswith("iPhone") and "Plus" not in x["name"] and "Max" not in x["name"]][-1])')
+          xcrun simctl boot "$id"; echo "SIM=$id" >> "$GITHUB_ENV"; xcrun simctl list devices booted
+      - name: Build
+        run: |
+          set -o pipefail; mkdir -p ios/dist; rustup update stable --no-self-update; rustup default stable; rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          { ios/build.sh && ios/build.sh sim && cargo build --example desk --example relay; } 2>&1 | tee ios/dist/build.log || { grep -A12 -E '^error|ld: |Undefined' ios/dist/build.log | head -60 | while IFS= read -r l; do echo "$l"; done > err.txt; echo "::error title=Build::$(python3 -c 'print(open("err.txt").read()[:3500].replace("%","%25").replace("\n","%0A"))')"; exit 1; }
+          mkdir -p dist; cp ios/dist/ClaudeSync.ipa dist/
+      - name: Try it in the simulator
+        run: |
+          xcrun simctl bootstatus "$SIM" -b >/dev/null; code=0; ios/test.sh "$SIM" || code=$?
+          { echo '```'; cat ios/dist/test/result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Simulator::$(python3 -c 'print(open("ios/dist/test/result.txt").read()[:3500].replace("%","%25").replace("\n","%0A"))')"
+          exit $code
+      - name: Pictures and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: iphone-test, path: "ios/dist/test\nios/dist/build.log", retention-days: 5 }
+      - name: The app
+        uses: actions/upload-artifact@v4
+        with: { name: ClaudeSync-iPhone, path: dist/ClaudeSync.ipa, retention-days: 30 }
+      - name: Add it to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "ClaudeSync ${GITHUB_REF_NAME#v}" --notes "In the making."
+          gh release upload "$GITHUB_REF_NAME" dist/ClaudeSync.ipa --clobber

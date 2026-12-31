@@ -105,10 +105,12 @@ function burst(o, color) {
 // ---------------------------------------------------------------- Movement
 
 const ground = () => H - 20;
+/** How far apart the critters stand. */
+const step = () => Math.min(96, (W - 120) / crowd);
 const home = (o) => {
   const boss = o.small && actors.get(o.from);
   if (boss) return home(boss) + (o.slot % 2 ? 1 : -1) * (31 + Math.floor(o.slot / 2) * 20);
-  return W - 58 - o.place * Math.min(96, (W - 120) / crowd);
+  return W - 58 - o.place * step();
 };
 function columns() {
   // With many at work, only the latest pieces of code have room.
@@ -205,7 +207,7 @@ function drawCode(cols) {
   g.textAlign = "left";
   if (!cols.length) {
     g.fillStyle = "#6f6c63";
-    g.fillText("// The workshop is open. Give a Claude something to do.", 44, 12 + LINE);
+    g.fillText(`// The workshop is open.${W > 460 ? " Give a Claude something to do." : ""}`, W > 460 ? 44 : 14, 12 + LINE);
     return;
   }
   for (const { b, x, width } of cols) {
@@ -266,7 +268,7 @@ function drawBody(o) {
   props(o, doing, left, top, at, t);
   g.font = '11px "Hanken Grotesk", "Segoe UI", sans-serif';
   g.textAlign = "center";
-  if (!o.small && Math.abs(o.y - ground()) < 6 && !o.walk) { g.fillStyle = "#b5b2a8"; g.fillText(o.label.length > 13 ? `${o.label.slice(0, 12)}…` : o.label, o.x, H - 5); }
+  if (!o.small && Math.abs(o.y - ground()) < 6 && !o.walk) { g.fillStyle = "#b5b2a8"; const fits = Math.max(4, Math.min(13, Math.floor((step() - 4) / 6))); g.fillText(o.label.length > fits ? `${o.label.slice(0, fits - 1)}…` : o.label, o.x, H - 5); }
 }
 function props(o, doing, left, top, at, t) {
   const right = left + 14 * PX;

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>ClaudeSync</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/pocket.css">
+<script type="module" src="/pocket.js"></script>
+</head>
+<body>
+<div id="app">
+  <section id="pair" hidden></section>
+  <section id="home" hidden>
+    <header id="head"><h1></h1><button id="link" type="button"></button></header>
+    <div id="lost" role="status" hidden></div>
+    <main>
+      <div class="tab" id="t-chats"><div id="shop" aria-label="Workshop: what your Claudes are doing" hidden></div><div id="needs"></div><div id="crew"></div><div id="accounts"></div><div id="friend"></div></div>
+      <div class="tab" id="t-board" hidden></div>
+      <div class="tab" id="t-past" hidden></div>
+    </main>
+    <nav id="nav"></nav>
+  </section>
+  <section id="chat" hidden>
+    <header id="chead"></header>
+    <div class="msgs" id="msgs"><div class="inner" id="inner"></div></div>
+    <button id="tail" type="button" hidden></button>
+    <div id="under"></div>
+  </section>
+</div>
+<div id="veil" hidden></div>
+<div id="sheet" role="dialog" aria-modal="true" hidden></div>
+<div id="notice" role="status" hidden></div>
+</body>
+</html>

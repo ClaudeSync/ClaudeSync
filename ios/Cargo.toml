@@ -1,0 +1,34 @@
+[package]
+name = "claudesync-ios"
+version = "2.5.0"
+edition = "2024"
+license = "MIT"
+description = "ClaudeSync on the iPhone: see and steer the Claudes on your own computer"
+
+[workspace]
+
+[[bin]]
+name = "ClaudeSync"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+claudesync = { path = ".." }
+serde_json = "1"
+tao = "0.38"
+wry = "0.58"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["block2", "NSArray", "NSDictionary", "NSNotification", "NSOperation", "NSString", "NSURL", "NSValue", "NSError"] }
+objc2-ui-kit = { version = "0.3", features = ["block2", "UIApplication", "UIDevice", "UIPasteboard", "UIResponder", "UIScene", "UIOpenURLContext"] }
+
+[profile.dev]
+debug = false
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+strip = true

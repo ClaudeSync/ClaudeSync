@@ -9,7 +9,7 @@ use crate::notes::{MAX_TEXT, Note, clamp};
 use anyhow::{Context, Result, bail};
 use iroh::{
     Endpoint, EndpointAddr, RelayMode, RelayUrl, SecretKey, Watcher,
-    endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, presets},
+    endpoint::{Connection, PortmapperConfig, QuicTransportConfig, RecvStream, SendStream, presets},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -59,7 +59,7 @@ pub fn parse_code(input: &str) -> Option<String> {
     (raw.len() == CODE_LEN).then(|| format_code(&raw))
 }
 
-fn derive(label: &str, code: &str) -> [u8; 32] {
+pub(crate) fn derive(label: &str, code: &str) -> [u8; 32] {
     Sha256::digest(format!("claudesync/1/{label}/{code}")).into()
 }
 
@@ -69,11 +69,10 @@ fn host_key(code: &str) -> SecretKey {
 
 /// Shows knowledge of the code without sending it. The exported keying material is unique to one
 /// TLS session, so a proof is worthless anywhere else.
-fn proof(conn: &Connection, code: &str) -> Result<[u8; 32]> {
+pub(crate) fn proof(conn: &Connection, secret: [u8; 32]) -> Result<[u8; 32]> {
     let mut session = [0u8; 32];
     conn.export_keying_material(&mut session, b"claudesync guest proof", b"")
         .map_err(|_| anyhow::anyhow!("no keying material"))?;
-    let secret = derive("guest", code);
     let inner = Sha256::new().chain_update(secret).chain_update(session).finalize();
     Ok(Sha256::new().chain_update(secret).chain_update(inner).finalize().into())
 }
@@ -169,6 +168,15 @@ pub struct Net {
     pub relay: Option<RelayUrl>,
 }
 
+impl Net {
+    pub(crate) fn find(&self, id: iroh::EndpointId) -> EndpointAddr {
+        match &self.relay {
+            Some(relay) => EndpointAddr::new(id).with_relay_url(relay.clone()),
+            None => EndpointAddr::new(id),
+        }
+    }
+}
+
 pub struct Room {
     tx: mpsc::UnboundedSender<Msg>,
     stop: mpsc::Sender<()>,
@@ -214,6 +222,15 @@ impl Room {
 }
 
 async fn bind(code: &str, role: Role, net: &Net) -> Result<Endpoint> {
+    let key = match role {
+        Role::Host => host_key(code),
+        Role::Guest => SecretKey::generate(),
+    };
+    open(key, ALPN, net).await
+}
+
+/// Opens a place in the network with this identity.
+pub(crate) async fn open(key: SecretKey, alpn: &[u8], net: &Net) -> Result<Endpoint> {
     let transport = QuicTransportConfig::builder()
         .keep_alive_interval(Duration::from_secs(4))
         .max_idle_timeout(Some(Duration::from_secs(15).try_into()?))
@@ -224,19 +241,18 @@ async fn bind(code: &str, role: Role, net: &Net) -> Result<Endpoint> {
         // School and office networks sometimes only let traffic out through a proxy.
         Endpoint::builder(presets::N0).proxy_from_env()
     };
+    // Asking the router for an open port needs a special permission from Apple. The computer does it on its side.
+    let builder = if cfg!(target_os = "ios") { builder.portmapper_config(PortmapperConfig::Disabled) } else { builder };
     builder
-        .secret_key(match role {
-            Role::Host => host_key(code),
-            Role::Guest => SecretKey::generate(),
-        })
-        .alpns(vec![ALPN.to_vec()])
+        .secret_key(key)
+        .alpns(vec![alpn.to_vec()])
         .transport_config(transport)
         .bind()
         .await
         .context("could not open the network connection")
 }
 
-fn relay_online(ep: &Endpoint) -> bool {
+pub(crate) fn relay_online(ep: &Endpoint) -> bool {
     ep.home_relay_status().get().iter().any(|s| s.is_connected())
 }
 
@@ -309,13 +325,9 @@ async fn find(ep: &Endpoint, code: &str, role: Role, net: &Net) -> Link {
 }
 
 async fn dial(ep: &Endpoint, code: &str, net: &Net) -> Result<Link> {
-    let mut host = EndpointAddr::new(host_id(code));
-    if let Some(relay) = &net.relay {
-        host = host.with_relay_url(relay.clone());
-    }
-    let conn = ep.connect(host, ALPN).await?;
+    let conn = ep.connect(net.find(host_id(code)), ALPN).await?;
     let (mut send, mut recv) = conn.open_bi().await?;
-    send.write_all(&proof(&conn, code)?).await?;
+    send.write_all(&proof(&conn, derive("guest", code))?).await?;
     recv.read_exact(&mut [0u8; 1]).await?;
     Ok((conn, send, recv))
 }
@@ -331,7 +343,7 @@ async fn accept(ep: &Endpoint, code: &str) -> Link {
             let (mut send, mut recv) = conn.accept_bi().await?;
             let mut theirs = [0u8; 32];
             recv.read_exact(&mut theirs).await?;
-            if theirs != proof(&conn, code)? {
+            if theirs != proof(&conn, derive("guest", code))? {
                 conn.close(CLOSE_REFUSED.into(), b"unknown");
                 bail!("refused");
             }
@@ -344,6 +356,11 @@ async fn accept(ep: &Endpoint, code: &str) -> Link {
     }
 }
 
+/// Whether the two computers talk to each other without a relay in between.
+pub(crate) fn is_direct(conn: &Connection) -> bool {
+    conn.paths().iter().any(|p| p.is_selected() && p.is_ip())
+}
+
 async fn session(
     conn: &Connection,
     mut send: SendStream,
@@ -351,8 +368,7 @@ async fn session(
     rx: &mut mpsc::UnboundedReceiver<Msg>,
     on: &(impl Fn(Event) + Send + Sync),
 ) -> Result<()> {
-    let is_direct = || conn.paths().iter().any(|p| p.is_selected() && p.is_ip());
-    let mut direct = is_direct();
+    let mut direct = is_direct(conn);
     on(Event::Status(Status::Connected { direct }));
     let reader = read_all(recv, on);
     tokio::pin!(reader);
@@ -364,7 +380,7 @@ async fn session(
                 None => return Ok(()),
             },
             _ = sleep(Duration::from_secs(2)) => {
-                if is_direct() != direct {
+                if is_direct(conn) != direct {
                     direct = !direct;
                     on(Event::Status(Status::Connected { direct }));
                 }

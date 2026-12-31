@@ -1,12 +1,12 @@
 //! The window, the interface view, and the glue between interface, account panels and room.
 use crate::{claude::{self, Agent, Home, Output, Start, Task, Term}, panel::{self, Panel, Report}, setup, sys, tray::Tray};
 use anyhow::{Context, Result};
-use claudesync::{chats, notes::{Note, Notes}, policy, room::{self, Event as RoomEvent, Msg, Net, Presence, Role, Room, Status}, store::Store};
+use claudesync::{chats, notes::{Note, Notes}, phone::{Computer, Door, DoorEvent, Pairing, Phone}, policy, room::{self, Event as RoomEvent, Msg, Net, Presence, Role, Room, Status}, store::Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -56,6 +56,8 @@ pub enum UserEvent {
     Load(String, String),
     NextPanel { back: bool },
     Room(u64, RoomEvent),
+    Phone(DoorEvent),
+    Paired(Phone),
     Fill(Fill),
     Filled(Fill, String),
     Erased(String),
@@ -158,6 +160,14 @@ enum Cmd {
     /// With `paths`: exports that were found among the downloads. Otherwise the person chooses the file.
     Import { account: String, #[serde(default)] paths: Vec<PathBuf> },
     SignOut(Home),
+    /// Shows a code for one more phone.
+    PhonePair,
+    PhonePairStop,
+    PhoneForget { id: String },
+    /// Something for one phone, or for all that are there.
+    PhoneSend { #[serde(default)] to: Option<String>, msg: Value },
+    /// Calls the interface back soon, also while the window is closed and its own timers rest.
+    Tick { ms: u64 },
     OpenFolder { path: PathBuf },
     Reveal { path: PathBuf },
 }
@@ -167,6 +177,14 @@ struct SavedRoom {
     role: Role,
     /// Encrypted for this Windows user.
     code: Vec<u8>,
+}
+
+/// The person's own phones, and the identity by which they know this computer.
+#[derive(Default, Serialize, Deserialize)]
+struct Phones {
+    /// Encrypted for this Windows user.
+    key: Vec<u8>,
+    list: Vec<Phone>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -205,12 +223,30 @@ struct App {
     room_no: u64,
     status: Option<Status>,
     presence: Presence,
+    phones: Phones,
+    door: Option<Door>,
+    pairing: Option<Pairing>,
+    /// The phones that are connected right now.
+    here: HashSet<String>,
     away: bool,
     closing: bool,
 }
 
+/// Where the network starts. The variable is for tests without the internet.
+fn net() -> Net {
+    Net { relay: std::env::var("CLAUDESYNC_RELAY").ok().and_then(|r| r.parse().ok()) }
+}
+
 fn now_ms() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0
+}
+
+/// A QR code as the path of its dark squares, with its width.
+fn qr(text: &str) -> Value {
+    let Ok(code) = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium) else { return Value::Null };
+    let size = code.size();
+    let path: String = (0..size).flat_map(|y| (0..size).map(move |x| (x, y))).filter(|&(x, y)| code.get_module(x, y)).map(|(x, y)| format!("M{x} {y}h1v1h-1z")).collect();
+    json!({ "size": size, "path": path })
 }
 
 /// Account ids become profile names.
@@ -275,6 +311,7 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/xterm/fit.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/xterm/fit.js")),
         "/xterm/links.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/xterm/links.js")),
         "/xterm/xterm.css" => ("text/css; charset=utf-8", include_bytes!("../ui/xterm/xterm.css")),
+        "/phone.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/phone.js")),
         "/grid.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/grid.js")),
         "/fonts/sans.woff2" => ("font/woff2", include_bytes!("../ui/fonts/sans.woff2")),
         "/fonts/sans-ext.woff2" => ("font/woff2", include_bytes!("../ui/fonts/sans-ext.woff2")),
@@ -367,6 +404,10 @@ fn start() -> Result<()> {
         index: Default::default(),
         finder: Default::default(),
         notes: store.load("shared.json").unwrap_or_default(),
+        phones: store.load("phones.json").unwrap_or_default(),
+        door: None,
+        pairing: None,
+        here: HashSet::new(),
         store,
         rt: tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?,
         device,
@@ -529,6 +570,8 @@ impl App {
             UserEvent::NextPanel { back } => self.emit(json!({ "ev": "next", "back": back })),
             UserEvent::Room(no, event) if no == self.room_no && self.room.is_some() => self.room_event(event),
             UserEvent::Room(..) => {}
+            UserEvent::Phone(event) => self.phone_event(event),
+            UserEvent::Paired(phone) => self.paired(phone),
             UserEvent::Fill(job) => self.fill(job),
             UserEvent::Filled(job, result) => self.filled(job, result),
             UserEvent::Erased(id) => {
@@ -580,8 +623,12 @@ impl App {
                         self.join(code, saved.role);
                     }
                 }
+                if !self.phones.list.is_empty() {
+                    self.open_door();
+                }
                 self.emit(json!({
                     "ev": "init",
+                    "phones": self.phone_list(),
                     "background": self.background.keep,
                     "state": self.store.load::<Value>("state.json"),
                     "notes": self.notes.all().collect::<Vec<_>>(),
@@ -709,6 +756,29 @@ impl App {
                 self.background.keep = keep;
                 let _ = self.store.save("background.json", &self.background);
             }
+            Cmd::PhonePair => self.pair_phone(),
+            Cmd::PhonePairStop => self.pairing = None,
+            Cmd::PhoneForget { id } => {
+                self.phones.list.retain(|p| p.id != id);
+                self.save_phones();
+                if let Some(door) = &self.door {
+                    door.forget(&id);
+                }
+                if self.phones.list.is_empty() {
+                    // Nobody is expected any more. A moment later, so that the phone still hears why.
+                    if let Some(door) = self.door.take() {
+                        self.rt.spawn(async move { tokio::time::sleep(Duration::from_secs(2)).await; drop(door); });
+                    }
+                    self.here.clear();
+                }
+                self.emit(json!({ "ev": "phones", "list": self.phone_list() }));
+            }
+            Cmd::PhoneSend { to, msg } => {
+                if let Some(door) = &self.door {
+                    door.send(to.as_deref(), msg);
+                }
+            }
+            Cmd::Tick { ms } => self.later(ms.clamp(20, 5000), UserEvent::Emit(json!({ "ev": "tick" }))),
             Cmd::FocusUi => { let _ = self.ui.focus(); }
             cmd => self.claude_code(cmd),
         }
@@ -860,6 +930,86 @@ impl App {
         }
     }
 
+    // --- The person's own phones ------------------------------------------------------------
+
+    fn save_phones(&self) {
+        if let Err(e) = self.store.save("phones.json", &self.phones) {
+            self.problem("Could not save the phones", e);
+        }
+    }
+
+    fn phone_list(&self) -> Vec<Value> {
+        self.phones.list.iter().map(|p| json!({ "id": p.id, "name": p.name, "since": p.since, "on": self.here.contains(&p.id) })).collect()
+    }
+
+    /// The identity of this computer for its phones. Without the old one, the phones have to be connected anew.
+    fn phone_key(&mut self) -> Result<iroh::SecretKey> {
+        if let Some(key) = sys::unprotect(&self.phones.key).ok().and_then(|k| <[u8; 32]>::try_from(k).ok()) {
+            return Ok(iroh::SecretKey::from_bytes(&key));
+        }
+        let key = iroh::SecretKey::generate();
+        self.phones = Phones { key: sys::protect(&key.to_bytes())?, list: Vec::new() };
+        self.save_phones();
+        Ok(key)
+    }
+
+    fn open_door(&mut self) {
+        if self.door.is_some() {
+            return;
+        }
+        let key = match self.phone_key() {
+            Ok(key) => key,
+            Err(e) => return self.problem("Your phone cannot connect", e),
+        };
+        let proxy = self.shell.proxy.clone();
+        let _guard = self.rt.enter();
+        let known: Vec<_> = self.phones.list.iter().map(|p| p.id.clone()).collect();
+        self.door = Some(Door::open(key, known, net(), move |e| { let _ = proxy.send_event(UserEvent::Phone(e)); }));
+    }
+
+    fn pair_phone(&mut self) {
+        let key = match self.phone_key() {
+            Ok(key) => key,
+            Err(e) => return self.problem("No phone can be added", e),
+        };
+        let code = room::new_code();
+        let link = format!("claudesync://pair/{code}");
+        let me = Computer { id: key.public().to_string(), name: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Computer".into()) };
+        let proxy = self.shell.proxy.clone();
+        let _guard = self.rt.enter();
+        self.pairing = Some(Pairing::start(&code, me, net(), move |phone| { let _ = proxy.send_event(UserEvent::Paired(phone)); }));
+        self.emit(json!({ "ev": "pairing", "code": code, "qr": qr(&link) }));
+    }
+
+    fn paired(&mut self, phone: Phone) {
+        self.phones.list.retain(|p| p.id != phone.id);
+        self.phones.list.push(phone.clone());
+        self.save_phones();
+        self.open_door();
+        if let Some(door) = &self.door {
+            door.allow(&phone.id);
+        }
+        self.emit(json!({ "ev": "phones", "list": self.phone_list(), "fresh": phone.name }));
+    }
+
+    fn phone_event(&mut self, event: DoorEvent) {
+        match event {
+            DoorEvent::Msg { id, msg } => return self.emit(json!({ "ev": "phone", "id": id, "msg": msg })),
+            DoorEvent::Offline { id } => { self.here.remove(&id); }
+            DoorEvent::Online { id, name } => {
+                if let Some(p) = self.phones.list.iter_mut().find(|p| p.id == id) {
+                    if p.name != name {
+                        p.name = name;
+                        self.save_phones();
+                    }
+                    self.here.insert(id.clone());
+                    self.emit(json!({ "ev": "phone", "id": id, "msg": { "t": "online" } }));
+                }
+            }
+        }
+        self.emit(json!({ "ev": "phones", "list": self.phone_list() }));
+    }
+
     // --- Room -------------------------------------------------------------------------------
 
     fn save_notes(&self) {
@@ -889,9 +1039,8 @@ impl App {
         self.room_no += 1;
         self.status = None;
         let (no, proxy) = (self.room_no, self.shell.proxy.clone());
-        let net = Net { relay: std::env::var("CLAUDESYNC_RELAY").ok().and_then(|r| r.parse().ok()) };
         let _guard = self.rt.enter();
-        let room = Room::join(&code, role, net, move |e| { let _ = proxy.send_event(UserEvent::Room(no, e)); });
+        let room = Room::join(&code, role, net(), move |e| { let _ = proxy.send_event(UserEvent::Room(no, e)); });
         self.emit(json!({ "ev": "room", "room": { "code": code, "role": role } }));
         self.room = Some((room, code, role));
     }

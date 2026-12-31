@@ -7,6 +7,7 @@ import { critter } from "./critter.js";
 import { ALLOW, SERVER, serve, teamTool } from "./crew.js";
 import { follow } from "./stickies.js";
 import { markdown, copyButton } from "./markdown.js";
+import { cut } from "./phone.js";
 import { Terminal } from "./xterm/xterm.js";
 import { FitAddon } from "./xterm/fit.js";
 import { WebLinksAddon } from "./xterm/links.js";
@@ -216,7 +217,7 @@ export function setMode(p, mode, sure) {
   });
   app.changed();
 }
-function setModel(p, model) {
+export function setModel(p, model) {
   const a = app.account(p.acct), before = { model: p.model, effort: p.effort, mode: p.mode };
   p.model = model === "default" ? "" : model;
   const now = modelOf(p, a);
@@ -235,7 +236,7 @@ function setModel(p, model) {
   if (p.mode === "auto" && !now.auto) { setMode(p, "default"); app.notify(`${now.name} has no Auto, so this chat asks first again.`); }
   app.changed();
 }
-function setEffort(p, effort) {
+export function setEffort(p, effort) {
   const before = p.effort;
   p.effort = effort;
   choose(p, { effort });
@@ -409,17 +410,20 @@ export function readPrompt(text) {
   if (/^<[a-z-]+>/.test(text) && !carry) return { kind: "none", text: "" };
   return { kind: "text", text, carry };
 }
-function put(l, el) {
+/** `model` tells the phone what this part of the page says. */
+function put(l, el, model) {
   const e = l.els;
+  if (model) el._m = model;
   if (l.code.work && el !== l.code.work) e.inner.insertBefore(el, l.code.work); else e.inner.append(el);
   if (!l.code.away) e.msgs.scrollTop = e.msgs.scrollHeight;
   return el;
 }
-const note = (l, text, cls = "") => text && put(l, h("div", { class: `note ${cls}` }, text));
+const noted = (text, cls = "") => Object.assign(h("div", { class: `note ${cls}` }, text), { _m: () => ({ k: "n", text, team: cls === "team" }) });
+const note = (l, text, cls = "") => text && put(l, noted(text, cls));
 
 function bubble(p, l, text, pictures = [], names = []) {
   const m = readPrompt(text), c = l.code;
-  if (l.main && m.kind === "text" && m.text) return put(l, h("div", { class: "u task" }, h("small", {}, "The task Claude gave it"), h("div", {}, m.text)));
+  if (l.main && m.kind === "text" && m.text) return put(l, h("div", { class: "u task" }, h("small", {}, "The task Claude gave it"), h("div", {}, m.text)), () => ({ k: "u", task: true, text: cut(m.text) }));
   if (m.kind === "none" || (!m.text && !pictures.length && !names.length && !m.carry)) return;
   if (m.kind === "note") return note(l, m.text);
   if (m.kind === "notice") return note(l, m.text, "team");
@@ -427,21 +431,23 @@ function bubble(p, l, text, pictures = [], names = []) {
   c.talk.push([m.from && m.kind === "letter" ? m.from : "Me", m.text]);
   if (m.kind === "letter") {
     const color = app.colorOf(m.from);
-    return put(l, h("div", { class: "u letter", color }, h("small", {}, critter(color, "ready", 18), `${m.from} says`), h("div", { class: "md" }, markdown(m.text))));
+    return put(l, h("div", { class: "u letter", color }, h("small", {}, critter(color, "ready", 18), `${m.from} says`), h("div", { class: "md" }, markdown(m.text))), () => ({ k: "l", from: m.from, color, text: cut(m.text) }));
   }
-  if (m.kind === "start") return put(l, h("details", { class: "u team" }, h("summary", {}, m.title, h("span", { class: "muted" }, m.lead ? " · leads the team" : " · in the team")), h("div", { class: "md" }, markdown(m.text))));
-  if (m.kind === "team") return put(l, h("details", { class: "u team" }, h("summary", {}, `Team, round ${m.round} of ${m.rounds}`, m.from && h("span", { class: "muted" }, ` from ${m.from}`)), h("div", { class: "md" }, markdown(m.text))));
+  if (m.kind === "start") return put(l, h("details", { class: "u team" }, h("summary", {}, m.title, h("span", { class: "muted" }, m.lead ? " · leads the team" : " · in the team")), h("div", { class: "md" }, markdown(m.text))), () => ({ k: "d", title: m.title, sub: m.lead ? "leads the team" : "in the team", text: cut(m.text) }));
+  if (m.kind === "team") return put(l, h("details", { class: "u team" }, h("summary", {}, `Team, round ${m.round} of ${m.rounds}`, m.from && h("span", { class: "muted" }, ` from ${m.from}`)), h("div", { class: "md" }, markdown(m.text))), () => ({ k: "d", title: `Team, round ${m.round} of ${m.rounds}`, sub: m.from ? `from ${m.from}` : "", text: cut(m.text) }));
   const files = [];
   const words = m.text.replace(/(?:^|\n)@"([^"\n]+)"/g, (_, f) => { files.push(baseName(f)); return ""; }).trim();
   put(l, h("div", { class: "u" },
     m.team && h("span", { class: "tag" }, icon("share"), h("span", {}, "To the whole team")),
     m.carry !== null && m.carry !== undefined && h("span", { class: "tag" }, icon("chat"), h("span", {}, `Goes on from: ${m.carry}`)),
     pictures.map((src) => h("img", { src, alt: "Picture" })), words && h("div", {}, words),
-    [...names, ...files].map((n) => h("span", { class: "tag" }, icon("file"), h("span", {}, n)))));
+    [...names, ...files].map((n) => h("span", { class: "tag" }, icon("file"), h("span", {}, n)))),
+  () => ({ k: "u", text: cut(words), tags: [m.team && "To the whole team", m.carry != null && `Goes on from: ${m.carry}`, ...names, ...files, pictures.length && plural(pictures.length, "picture")].filter(Boolean) }));
 }
 function answer(l) {
-  const el = put(l, h("div", { class: "a md" }));
-  return { el, raw: "" };
+  const t = { el: h("div", { class: "a md" }), raw: "" };
+  put(l, t.el, () => ({ k: "a", text: t.raw }));
+  return t;
 }
 function paint(l, t) {
   t.due = false;
@@ -462,11 +468,13 @@ function working(p, l, text) {
   const c = l.code;
   if (!text) { c.work?.remove(); c.work = null; return; }
   if (!c.work) c.work = h("div", { class: "work" }, critter(app.account(p.acct).color, "generating", 26), h("span"));
+  c.work._m = () => ({ k: "w", text });
   c.work.lastChild.textContent = text;
   if (c.work.parentNode !== l.els.inner) put(l, c.work);
 }
 function problem(p, l, text, action) {
-  put(l, h("div", { class: "problem" }, h("span", {}, String(text).replace(/\s*\[[a-z]+(_[a-z]+)+\]\s*$/, "")), action));
+  text = String(text).replace(/\s*\[[a-z]+(_[a-z]+)+\]\s*$/, "");
+  put(l, h("div", { class: "problem" }, h("span", {}, text), action), () => ({ k: "p", text }));
 }
 
 /** One step Claude takes on the computer, in plain words. */
@@ -513,14 +521,21 @@ function details(d) {
   if (d.todo) return h("ul", { class: "todo" }, d.todo.map((t) => h("li", { class: t.status }, t.content)));
   return d.body ? h("pre", { tabindex: 0 }, d.body) : null;
 }
+/** The same for the phone, which shows it in its own way. */
+const plainDetails = (d) => ({ diff: d.diff?.some((x) => x.old_string !== undefined) ? d.diff.map((x) => [cut(x.old_string), cut(x.new_string)]) : null, plan: d.plan ? cut(d.plan) : null,
+  todo: d.todo?.map((t) => [t.status, String(t.content)]) || null, body: d.body ? cut(d.body) : null });
 function step(p, l, b) {
   const d = describe(b.name, b.input), c = l.code;
-  if (/^(Task|Agent)$/.test(b.name)) return put(l, helperCard(p, l.main || l, helper(p, l.main || l, b.id, { title: b.input.description, kind: b.input.subagent_type, prompt: b.input.prompt })));
+  if (/^(Task|Agent)$/.test(b.name)) {
+    const x = helper(p, l.main || l, b.id, { title: b.input.description, kind: b.input.subagent_type, prompt: b.input.prompt });
+    return put(l, helperCard(p, l.main || l, x), () => ({ k: "h", sub: x.tool, title: x.title, state: x.state, look: lookOf(x), text: x.state === "work" ? `${x.last || "Getting started"}…` : STATES[x.state] }));
+  }
   const mark = h("span", { class: "mark" });
   const out = h("div", { class: "out" });
   const el = h("details", { class: "step" }, h("summary", {}, icon(d.icon), h("span", { class: "what" }, d.text), mark), details(d), out,
     d.file && h("button", { type: "button", class: "link", onclick: () => post("reveal", { path: d.file }) }, "Show in folder"));
-  put(l, el);
+  el._more = () => ({ ...plainDetails(d), out: cut(out.textContent), file: d.file || "" });
+  put(l, el, () => ({ k: "s", icon: d.icon, text: d.text, bad: el.classList.contains("bad"), mark: mark.textContent || (mark.childElementCount ? "ok" : "") }));
   c.cards.set(b.id, { el, mark, out, d, name: b.name });
 }
 function stepDone(p, l, b, old) {
@@ -550,7 +565,7 @@ const willWrite = (l, b, d) => { if (d.act === "write" && d.file) l.code.writes.
 
 export function onLine({ id, run, line }) {
   const p = app.panel(id), l = app.live.get(id);
-  if (p && l?.code?.run === run) feed(p, l, line, false);
+  if (p && l?.code?.run === run) { feed(p, l, line, false); app.said(p); }
 }
 function feed(p, l, m, old) {
   const c = l.code;
@@ -837,16 +852,37 @@ function helperCard(p, l, x) {
   x.cards.push(paint);
   return el;
 }
+function open(p, l, x) {
+  if (x.lane) return;
+  fill(p, l, x, x.lines);
+  // What Claude Code has stored is complete, also for chats from before.
+  if (x.id && x.state !== "work") post("messages", { id: p.id, home: homeOf(p), chat: p.session, imported: false, helper: x.id });
+}
+/** The page of a chat, or of one of its helpers. Nothing in the terminal style, which has no such page. */
+export function pageOf(p, sub) {
+  const l = app.live.get(p.id), x = sub && l?.code?.helpers.get(sub);
+  if (!l?.code || (sub && !x) || (p.kind === "code" && p.style === "term")) return null;
+  if (x) open(p, l, x);
+  return x ? x.lane.els.inner : l.els?.inner || null;
+}
+/** The phone's answer to a question or a request for permission. */
+export function answerAsk(p, id, reply) {
+  const el = code(p)?.asks.get(id);
+  if (!el) return { ok: false, why: "This was answered already." };
+  return el._do(reply) === false ? { ok: false, why: "Something is missing in the answer." } : { ok: true };
+}
+/** Pictures that go along with the next message. */
+export const attach = (p, pictures) => { code(p).images.push(...pictures.map((src) => ({ id: uuid(), type: src.slice(5, src.indexOf(";")), src }))); };
+export const detach = (p) => { code(p).images = []; };
+export const stopSub = (p, sub) => { const x = code(p)?.helpers.get(sub); if (x) stopHelper(p, x); };
+export const ready = (p) => stage(p) === "ready";
+
 /** Shows a helper's own chat in place of the main one; without `tool`, the main chat again. */
 export function openHelper(p, tool = null) {
   const l = app.live.get(p.id), c = l?.code, x = c?.helpers.get(tool);
   if (!c) return;
   c.sub = x ? tool : null;
-  if (x && !x.lane) {
-    fill(p, l, x, x.lines);
-    // What Claude Code has stored is complete, also for chats from before.
-    if (x.id && x.state !== "work") post("messages", { id: p.id, home: homeOf(p), chat: p.session, imported: false, helper: x.id });
-  }
+  if (x) open(p, l, x);
   app.changed();
   if (x) requestAnimationFrame(() => { x.lane.els.msgs.scrollTop = x.lane.els.msgs.scrollHeight; });
 }
@@ -890,7 +926,7 @@ function closeAsk(p, l, id, text) {
   const a = l.code.asks.get(id);
   if (!a) return;
   l.code.asks.delete(id);
-  if (text) a.replaceWith(h("div", { class: "note" }, text)); else a.remove();
+  if (text) a.replaceWith(noted(text)); else a.remove();
   l.waiting = l.code.asks.size > 0;
   if (!l.waiting && l.code.work) working(p, l, "Working…");
   app.changed();
@@ -902,9 +938,20 @@ function ask(p, l, m) {
   const reply = (text, response, scene) => { if (response.behavior === "deny") l.code.refused.add(r.tool_use_id); respond(p, m.request_id, response); closeAsk(p, l, m.request_id, text); app.scene(p, scene || "ok"); };
   const el = h("div", { class: "ask", role: "group", "aria-label": d.ask });
   const from = r.agent_id && [...l.code.helpers.values()].find((x) => x.id === r.agent_id);
+  const shown = { k: "q", id: m.request_id, ask: d.ask, icon: d.icon, from: from?.title || "" };
   l.code.sub = null;
-  if (r.tool_name === "AskUserQuestion") question(el, r.input, (answers) => reply("", { behavior: "allow", updatedInput: { ...r.input, answers } }), () => reply("Skipped", { behavior: "deny", message: "The user did not want to answer. Continue with your best judgement." }));
-  else {
+  if (r.tool_name === "AskUserQuestion") {
+    const send = (answers) => reply("", { behavior: "allow", updatedInput: { ...r.input, answers } }), skip = () => reply("Skipped", { behavior: "deny", message: "The user did not want to answer. Continue with your best judgement." });
+    question(el, r.input, send, skip);
+    const list = (r.input.questions || []).map((q) => ({ question: String(q.question), many: !!q.multiSelect, options: (q.options || []).map((o) => ({ label: String(o.label), hint: String(o.description || "") })) }));
+    shown.questions = list;
+    el._do = (a) => {
+      if (a.skip) return skip();
+      const answers = Object.fromEntries(list.map((q) => [q.question, String(a.answers?.[q.question] ?? "").trim()]));
+      if (Object.values(answers).some((x) => !x)) return false;
+      send(answers);
+    };
+  } else {
     const plan = r.tool_name === "ExitPlanMode";
     // Only for this chat: nothing is written into the folder's or the account's settings.
     const all = r.permission_suggestions || [];
@@ -912,19 +959,28 @@ function ask(p, l, m) {
     const more = edits ? ["Allow all edits in this chat", edits] : rule ? ["Allow this kind in this chat", rule] : null;
     const why = h("input", { type: "text", placeholder: "Or tell Claude what to do instead", "aria-label": "What to do instead", onkeydown: (ev) => ev.key === "Enter" && no() });
     const no = () => reply(plan ? "Kept planning" : "", { behavior: "deny", message: why.value.trim() ? `The user did not allow this and says: ${why.value.trim()}` : "The user did not allow this." }, "oops");
+    const yes = () => reply("", { behavior: "allow", updatedInput: r.input }), auto = plan && r.auto_mode_offered !== false && modelOf(p, app.account(p.acct)).auto;
+    const always = () => reply(`Allowed in this chat: ${d.text}`, { behavior: "allow", updatedInput: r.input, updatedPermissions: [{ ...more[1], destination: "session" }] });
     const begin = (mode) => reply("Plan accepted", { behavior: "allow", updatedInput: r.input, updatedPermissions: [{ type: "setMode", mode, destination: "session" }] });
     el.append(...[h("h4", {}, icon(d.icon), d.ask), from && h("p", { class: "muted" }, `For the helper “${from.title}”`), r.tool_name.match(/^(Bash|PowerShell)$/) && r.input.description && h("p", {}, r.input.description), details(d),
       r.blocked_path && d.file !== r.blocked_path && h("p", { class: "muted" }, `Touches ${r.blocked_path}`), why,
       h("div", { class: "row2" },
-        h("button", { class: "primary", onclick: () => (plan ? begin("default") : reply("", { behavior: "allow", updatedInput: r.input })) }, plan ? "Start" : "Allow"),
-        plan && r.auto_mode_offered !== false && modelOf(p, app.account(p.acct)).auto && h("button", { class: "soft", onclick: () => begin("auto") }, "Start in Auto"),
-        more && !plan && h("button", { class: "soft", onclick: () => reply(`Allowed in this chat: ${d.text}`, { behavior: "allow", updatedInput: r.input, updatedPermissions: [{ ...more[1], destination: "session" }] }) }, more[0]),
+        h("button", { class: "primary", onclick: () => (plan ? begin("default") : yes()) }, plan ? "Start" : "Allow"),
+        auto && h("button", { class: "soft", onclick: () => begin("auto") }, "Start in Auto"),
+        more && !plan && h("button", { class: "soft", onclick: always }, more[0]),
         h("button", { class: "soft", onclick: no }, plan ? "Keep planning" : "Don't allow"))].filter(Boolean));
+    Object.assign(shown, { ...plainDetails(d), plan: plan ? cut(d.plan) : null, isPlan: plan, auto, always: more && !plan ? more[0] : "", file: d.file || "", about: /^(Bash|PowerShell)$/.test(r.tool_name) ? r.input.description || "" : "", touches: r.blocked_path && d.file !== r.blocked_path ? r.blocked_path : "" });
+    el._do = (a) => {
+      if (a.no) { why.value = String(a.text || ""); return no(); }
+      if (plan) return begin(a.auto && auto ? "auto" : "default");
+      if (a.always) return more ? always() : false;
+      return a.yes ? yes() : false;
+    };
   }
   l.code.asks.set(m.request_id, el);
   l.waiting = true;
   l.code.away = false;
-  put(l, el);
+  put(l, el, () => shown);
   working(p, l, d.act === "ask" ? "Waiting for your answer" : "Waiting for your OK");
   app.log(p, d.act === "ask" ? "Claude has a question" : "Waiting for your OK", "wait");
   app.scene(p, "ask");
@@ -978,7 +1034,7 @@ export function onMessages({ id, chat, messages, helpers }) {
   app.changed();
 }
 /** Turns a chat from claude.ai into one that goes on here. Claude gets the earlier messages with the first new one. */
-function carryOn(p) {
+export function carryOn(p) {
   const talk = code(p).talk.map(([who, text]) => `${who}: ${text}`).join("\n\n");
   Object.assign(p, { kind: "code", style: "app", session: uuid(), begun: false, ...defaults(p.acct), folder: p.folder || defaultFolder(),
     carry: { title: p.title, text: (talk.length > 60000 ? `(…)\n${talk.slice(-60000)}` : talk).replaceAll("</earlier_chat>", "") } });

@@ -11,6 +11,7 @@ import { Crew } from "./crew.js";
 import * as stickies from "./board.js";
 import { gather } from "./stickies.js";
 import * as usage from "./usage.js";
+import * as phone from "./phone.js";
 
 
 const HOME = "https://claude.ai/new";
@@ -34,6 +35,8 @@ let toTeam = "";
 let jobs = [];
 const hiddenNotes = new Set();
 let closed = false, background = true;
+/** The person's own phones: { id, name, since, on }. */
+let phones = [];
 let modal = null, dragging = false, openNote = null, editing = null, ready = false;
 
 const { select } = menu;
@@ -107,13 +110,17 @@ function openPanel(acct, url = HOME) {
 }
 /** Opens a chat with the person's own Claude Code. */
 function openCode(acct, more = {}) {
-  const p = { id: newId(), acct, kind: "code", style: S.style, session: chat.uuid(), begun: false, folder: chat.defaultFolder(), ...chat.defaults(acct), title: "", zoom: 1, draft: "", last: "", activity: true, log: [], ...more };
-  S.panels.push(p);
+  const p = addCode(acct, more);
   big = null;
-  startPanel(p);
   setActive(p.id);
   changed();
   chat.focus(p);
+  return p;
+}
+function addCode(acct, more) {
+  const p = { id: newId(), acct, kind: "code", style: S.style, session: chat.uuid(), begun: false, folder: chat.defaultFolder(), ...chat.defaults(acct), title: "", zoom: 1, draft: "", last: "", activity: true, log: [], ...more };
+  S.panels.push(p);
+  startPanel(p);
   return p;
 }
 function startPanel(p) {
@@ -197,6 +204,7 @@ const on = {
     // Working without any check ends with the app.
     S.panels.forEach((p) => { if (p.mode === "bypassPermissions") p.mode = "default"; });
     chat.folders.known = e.folders || [];
+    phones = e.phones || [];
     ready = true;
     refreshChats();
     active = S.panels[0]?.id || null;
@@ -298,6 +306,21 @@ const on = {
     notify("Account removed. Its sign-in was erased from this computer.");
     changed();
   },
+  tick: phone.tick, phone: phone.on,
+  phones({ list, fresh }) {
+    phones = list;
+    phone.list(list);
+    if (fresh && modal?.kind === "phone") modal.fresh = fresh;
+    render();
+    if (modal?.kind === "phone") drawModal();
+  },
+  pairing({ code, qr }) {
+    if (modal?.kind !== "phone") return post("phone_pair_stop");
+    const at = Object.assign(modal, { code, qr });
+    drawModal();
+    // A code works for ten minutes. If the dialog stays open, there is a new one before that.
+    setTimeout(() => { if (modal === at && at.code === code && !at.fresh) post("phone_pair"); }, 570000);
+  },
   problem({ message }) { notify(message, true); },
   room(e) {
     room = e.room;
@@ -368,6 +391,8 @@ function refreshChats() {
 
 // ---------------------------------------------------------------- Team and workshop
 
+/** What happens in the workshop also plays on the phone. */
+const scene = Object.fromEntries(["act", "hand", "tell"].map((what) => [what, (...args) => { shop[what](...args); phone.scene(what, args); }]));
 const team = new Team({
   send(id, text) {
     const p = panel(id);
@@ -375,7 +400,7 @@ const team = new Team({
   },
   show: () => render(),
   over(message, bad) { notify(message, bad); attention(message); render(); },
-  hand: shop.hand,
+  hand: scene.hand,
 });
 /** The live team: all at once, with a board and messages between them. */
 const crew = new Crew({
@@ -384,7 +409,7 @@ const crew = new Crew({
   doing: (id) => chat.doing(panel(id)),
   show: () => render(),
   over(message, bad) { notify(message, bad); attention(message); render(); },
-  hand: shop.tell,
+  hand: scene.tell,
 });
 const atWork = () => !!(team.run || crew.run);
 /** Ends the live team and stops everyone in it. */
@@ -397,9 +422,10 @@ function endCrew(message, bad = false) {
 const attention = (text) => { if (closed || !document.hasFocus()) post("attention", { text }); };
 chat.connect({
   state: () => S, live, account, panel, changed, save, notify, refill, attention, log,
-  redraw: (p) => { const l = live.get(p.id); if (l?.els) drawPanel(p, l); boardSoon(); },
+  redraw: (p) => { const l = live.get(p.id); if (l?.els) drawPanel(p, l); boardSoon(); phone.soon(); },
   sent(p, text) { countSent(account(p.acct)); if (!text.startsWith("<team_")) { remember(account(p.acct), text); noteSent(p, text); } },
-  scene: (p, what, text) => shop.act(p.id, what, text),
+  scene: (p, what, text) => scene.act(p.id, what, text),
+  said: (p) => phone.said(p.id),
   bypass: (p) => openModal({ kind: "bypass", id: p.id }),
   past: (p) => allChats().filter((c) => c.acct === p.acct && !panelOf(c)).slice(0, 4).map((c) => ({ id: c.id, kind: c.kind, title: c.title, at: c.at, icon: KINDS[c.kind][0] })),
   openPast: (x, p) => openChat(allChats().find((c) => c.id === x.id && c.acct === p.acct), p),
@@ -478,13 +504,14 @@ function drawShop() {
   $("shop").hidden = !showing;
   $("shop-toggle").classList.toggle("on", showing);
   shop.show(showing);
-  if (showing) shop.cast(tour.actors() || [
+  if (showing) shop.cast(tour.actors() || cast());
+}
+const cast = () => [
     ...S.panels.filter((p) => p.kind !== "read").flatMap((p) => [{ id: p.id, label: nameOf(p), color: account(p.acct).color, mood: live.get(p.id)?.helping && live.get(p.id).status === "ready" ? "ready" : moodOf(p), real: isCode(p) },
       // Helpers come out of their Claude, small and in the same colour.
       ...chat.helpersOf(p).filter((x) => x.state === "work").slice(-6).map((x) => ({ id: `${p.id}/${x.tool}`, from: p.id, label: x.title, color: account(p.acct).color, mood: "generating", real: true }))]),
     ...(peer?.accounts || []).map((a) => ({ id: `friend-${a.id}`, label: a.label, color: a.color, mood: a.status })),
-  ]);
-}
+];
 
 // ---------------------------------------------------------------- Task board
 
@@ -500,6 +527,10 @@ let boardTimer = 0;
 /** Steps come in quick succession; the board follows a few times a second. */
 function boardSoon() { if (S.board) boardTimer ||= setTimeout(() => { boardTimer = 0; drawTaskBoard(); }, 80); }
 const chatsForNotes = () => S.panels.filter((p) => p.kind !== "read" && p.style !== "term");
+function onBoard(hidden = hiddenNotes) {
+  const chats = S.panels.filter((p) => p.kind !== "read").map((p) => ({ id: p.id, name: nameOf(p), color: account(p.acct).color, busy: chat.busy(p), waits: isCode(p) && !!live.get(p.id)?.waiting, step: chat.doing(p).step || "", plan: isCode(p) ? chat.todoOf(p) : [] }));
+  return gather({ chats, run: crew.run || crew.old, live: !!crew.run, own: S.stickies, jobs, hidden });
+}
 function drawTaskBoard() {
   const el = $("board"), only = boardOnly(), run = crew.run || crew.old;
   $("board-toggle").classList.toggle("on", S.board);
@@ -507,8 +538,7 @@ function drawTaskBoard() {
   el.classList.toggle("full", only);
   $("grid").hidden = only;
   if (!S.board) return stickies.shut();
-  const chats = S.panels.filter((p) => p.kind !== "read").map((p) => ({ id: p.id, name: nameOf(p), color: account(p.acct).color, busy: chat.busy(p), waits: isCode(p) && !!live.get(p.id)?.waiting, step: chat.doing(p).step || "", plan: isCode(p) ? chat.todoOf(p) : [] }));
-  stickies.drawBoard(el, { notes: gather({ chats, run, live: !!crew.run, own: S.stickies, jobs, hidden: hiddenNotes }), run, big: only, state: crew.run ? crew.words() : crew.old?.over || "", bad: !crew.run && !!crew.old?.bad }, {
+  stickies.drawBoard(el, { notes: onBoard(), run, big: only, state: crew.run ? crew.words() : crew.old?.over || "", bad: !crew.run && !!crew.old?.bad }, {
     add() { const id = newId(); S.stickies.unshift({ id, text: "", state: "plan", for: null }); stickies.write(`n${id}`); changed(); },
     edit(id, text) {
       const n = S.stickies.find((x) => x.id === id);
@@ -516,13 +546,8 @@ function drawTaskBoard() {
       S.stickies = S.stickies.filter((x) => x.text);
       changed();
     },
-    clear() {
-      gather({ chats, run, live: !!crew.run, own: S.stickies, jobs }).done.forEach((n) => hiddenNotes.add(n.key));
-      S.stickies = S.stickies.filter((n) => n.state !== "done");
-      jobs = jobs.filter((j) => j.state !== "done");
-      changed();
-    },
-    remove(note) { if (note.own) S.stickies = S.stickies.filter((n) => n.id !== note.own); else hiddenNotes.add(note.key); changed(); },
+    clear: clearDone,
+    remove: removeNote,
     give: (note, at) => giveMenu(note, at),
     drop: dropNote,
     lift(is) { dragging = is; layout(true); },
@@ -531,6 +556,13 @@ function drawTaskBoard() {
     close: () => showBoard(false),
   });
 }
+function clearDone() {
+  onBoard(new Set()).done.forEach((n) => hiddenNotes.add(n.key));
+  S.stickies = S.stickies.filter((n) => n.state !== "done");
+  jobs = jobs.filter((j) => j.state !== "done");
+  changed();
+}
+function removeNote(note) { if (note.own) S.stickies = S.stickies.filter((n) => n.id !== note.own); else hiddenNotes.add(note.key); changed(); }
 /** The person's own note behind a paper on the board. One that a Claude left open becomes theirs with this. */
 function mine(note) {
   if (note.own) return S.stickies.find((n) => n.id === note.own);
@@ -655,6 +687,97 @@ setInterval(() => {
   menu.refresh("Usage");
 }, 60000);
 
+// ---------------------------------------------------------------- What the phone sees and does
+
+/** What the phone's lists show. No sign-ins, no paths of files: only names, moods and choices. */
+function forPhone() {
+  return {
+    v: 1, app: version, me: S.me, folders: [...new Set([...(S.folders || []).slice(0, 12), ...chat.folders.known])],
+    accounts: S.accounts.map((a) => {
+      const plan = chat.planOf(a), x = usageOf(a);
+      return { id: a.id, label: a.label, color: a.color, mood: accountMood(a), ready: !!plan, plan: plan?.plan || "", models: a.models || [], pick: chat.defaults(a.id), usage: x && { state: x.state, at: x.at, rows: x.rows } };
+    }),
+    chats: S.panels.map((p) => {
+      const l = live.get(p.id), mood = moodOf(p);
+      return { id: p.id, acct: p.acct, kind: p.kind || "web", name: nameOf(p), title: titleOf(p), mood, words: mood === "generating" && l.status === "generating" ? "" : words(p), since: l?.status === "generating" ? l.since : 0,
+        step: isCode(p) && mood === "generating" ? chat.doing(p).step || "" : "", helping: l?.helping || 0, team: crew.has(p.id), begun: !!p.begun, folder: p.folder || "",
+        ...(isCode(p) ? { mode: p.mode, model: p.model, effort: p.effort || "", term: p.style === "term", ready: chat.ready(p) } : p.kind ? { url: `https://claude.ai/chat/${p.chat}` } : { url: chatId(p.url) ? p.url : "" }) };
+    }),
+    cast: cast(), team: crew.run ? { goal: crew.run.goal, words: crew.words() } : team.run ? { goal: "", words: team.words(), turns: true } : null,
+    friend: room ? { name: friendName(), color: peer?.color || S.friend?.color || "", on: connected() && !!peer, away: !!peer?.away, accounts: (peer?.accounts || []).map((a) => ({ label: a.label, color: a.color, mood: a.status })) } : null,
+  };
+}
+function boardForPhone() {
+  const run = crew.run || crew.old, who = (id) => run.members.find((m) => m.id === id);
+  return { notes: onBoard(), over: crew.run ? "" : crew.old?.over || "", bad: !crew.run && !!crew.old?.bad,
+    talk: (run?.talk || []).slice(-40).map((t) => ({ from: t.from ? who(t.from)?.name : "", color: t.from ? who(t.from)?.color : "", to: t.to ? who(t.to)?.name : "", text: phone.cut(t.text, 4000), at: t.at })) };
+}
+const GONE = { ok: false, why: "This chat was closed on your computer." };
+/** Runs `f` with the chat, if it is there and not in the terminal style. */
+const inChat = (id, f) => { const p = panel(id); return !p ? GONE : isCode(p) && p.style === "term" ? { ok: false, why: "This chat is in the terminal style." } : f(p) || {}; };
+phone.connect({
+  post, state: forPhone, board: boardForPhone, past: () => allChats().slice(0, 600).map((c) => ({ id: c.id, acct: c.acct, kind: c.kind, title: c.title, at: c.at, folder: c.folder || "", open: panelOf(c)?.id || "" })),
+  page: (id, sub) => { const p = panel(id); return p ? chat.pageOf(p, sub) : null; },
+  say: (id, text, pics) => inChat(id, (p) => {
+    if (!isCode(p)) return { ok: false, why: "This chat can only be read here." };
+    if (!chat.ready(p)) return { ok: false, why: "Finish signing this account in at your computer first." };
+    if (!text.trim() && !pics.length) return { ok: false, why: "The message is empty." };
+    if (crew.has(p.id) && text.trim()) return crew.person(text.trim(), p.id) ? {} : { ok: false, why: "The team could not be reached." };
+    if (chat.busy(p) && live.get(p.id).status === "generating") return { ok: false, why: "Claude is still answering. Wait for it or stop it." };
+    chat.attach(p, pics);
+    if (!chat.say(p, text.trim())) { chat.detach(p); return { ok: false, why: "Your message could not be sent. Try again in a moment." }; }
+    changed();
+  }),
+  stop: (id, sub) => inChat(id, (p) => { if (isCode(p)) { if (sub) chat.stopSub(p, sub); else chat.stop(p); } }),
+  answer: (id, ask, reply) => inChat(id, (p) => chat.answerAsk(p, ask, reply)),
+  set: (id, what, value) => (what === "app" && panel(id)?.style === "term" ? chat.toggleStyle(panel(id)) || {} : inChat(id, (p) => {
+    if (!isCode(p)) return { ok: false };
+    if (what === "mode" && ["default", "acceptEdits", "plan", "auto", "dontAsk"].includes(value)) chat.setMode(p, value);
+    else if (what === "model") chat.setModel(p, value || "default");
+    else if (what === "effort") chat.setEffort(p, value);
+    else return { ok: false };
+  })),
+  start({ acct, folder, text, pics }) {
+    if (!account(acct)) return { ok: false, why: "This account is not on your computer any more." };
+    const known = forPhone().folders, p = addCode(acct, { style: "app", ...(known.includes(folder) ? { folder } : {}) });
+    changed();
+    return { chat: p.id };
+  },
+  open({ acct, id, kind }) {
+    const c = allChats().find((x) => x.acct === acct && x.id === id && x.kind === kind);
+    if (!c || kind === "web") return { ok: false, why: "This chat is not on your computer any more." };
+    let p = panelOf(c);
+    if (!p) { p = addCode(acct, kind === "read" ? { kind: "read", chat: c.id, title: c.title } : { style: "app", session: c.id, begun: true, folder: c.folder, title: c.title }); changed(); }
+    return { chat: p.id };
+  },
+  carry: (id) => inChat(id, (p) => { if (p.kind === "read") chat.carryOn(p); }),
+  close: (id) => { if (panel(id)) closePanel(id); },
+  note({ what, key, text, to }) {
+    const words = String(text || "").trim().slice(0, 4000);
+    if (what === "add") { if (words) { S.stickies.unshift({ id: newId(), text: words, state: "plan", for: null }); changed(); } return {}; }
+    if (what === "clear") return clearDone() || {};
+    const note = Object.values(onBoard()).flat().find((n) => n.key === key);
+    if (!note) return { ok: false, why: "That note is not on the board any more." };
+    if (what === "give" && note.busy) return { ok: false, why: `${note.who.name} is at work on it already.` };
+    if (what === "give" && to === "team") { if (!crew.run) return { ok: false, why: "The team is not at work any more." }; noteToTeam(mine(note)); }
+    else if (what === "give") return inChat(to, (p) => { if (!isCode(p)) return { ok: false, why: "On claude.ai you press Enter yourself, so give this note out at your computer." }; startNote(mine(note), p); });
+    else if (what === "done" && !note.busy) { Object.assign(mine(note), { state: "done", queued: false, hint: "" }); changed(); }
+    else if (what === "plan" && !note.busy) { Object.assign(mine(note), { state: "plan", queued: false, hint: "", for: null }); changed(); }
+    else if (what === "edit" && note.own) { S.stickies.find((n) => n.id === note.own).text = words || note.title; changed(); }
+    else if (what === "remove" && (note.loose || note.col === "done")) removeNote(note);
+    else return { ok: false };
+    return {};
+  },
+  team({ text, stop }) {
+    if (!atWork()) return { ok: false, why: "The team is not at work any more." };
+    if (stop) stopTeam();
+    else if (crew.run && String(text || "").trim()) crew.person(String(text).trim());
+    else return { ok: false };
+    render();
+  },
+  usage: (id) => { askUsage(account(id), 20); },
+});
+
 // ---------------------------------------------------------------- What the friend sees
 
 let lastPresence = "", presenceTimer;
@@ -676,6 +799,7 @@ function sharePresence() {
 
 let noticeTimer;
 function notify(text, bad = false) {
+  phone.notice(text, bad);
   clearTimeout(noticeTimer);
   const el = $("notice");
   el.className = bad ? "bad" : "";
@@ -698,6 +822,7 @@ function render() {
   drawShop();
   layout();
   sharePresence();
+  phone.soon();
 }
 
 const row = ({ mark, name, sub, badge, onclick, title, extra }) => h("div", { class: "row" },
@@ -813,6 +938,9 @@ function drawTop() {
   draw($("board-toggle"), 1, () => [icon("board"), "Task board"]);
   draw($("shop-toggle"), 1, () => [icon("bubble"), "Workshop"]);
   const open = [...notes.values()].filter((n) => !n.deleted).length;
+  const here = phones.filter((x) => x.on);
+  $("phone").classList.toggle("on", here.length > 0);
+  $("phone").title = here.length ? `${here.map((x) => x.name).join(" and ")} ${here.length > 1 ? "are" : "is"} connected` : "See and steer everything from your phone";
   draw($("shared-toggle"), [S.shared, open], () => [icon("note"), `Shared prompts${open ? ` (${open})` : ""}`]);
 }
 
@@ -1373,8 +1501,8 @@ const dialogs = {
     const mine = S.panels.filter((p) => p !== from && p.kind !== "read");
     const rowFor = (a, name, sub, go) => h("button", { type: "button", class: "option slim", onclick: () => { const t = full(); modal = null; drawModal(); go(t); } }, critter(a.color, "ready", 30), h("span", {}, h("b", {}, name), h("small", {}, sub)));
     return [h("h3", {}, "Send this answer to…"), word,
-      ...mine.map((p) => rowFor(account(p.acct), `${nameOf(p)}: ${titleOf(p)}`, isCode(p) ? "Sent right away" : "Put into the message box; you press Enter", (t) => { if (prepare(p, t, { focus: true })) shop.hand(from.id, p.id); show(p.id); })),
-      ...(connected() ? peer?.accounts || [] : []).map((a) => rowFor(a, `${friendName()}'s ${a.label}`, `Lands under Drafts; ${friendName()} decides`, (t) => { sendDraft(a.id, t); shop.hand(from.id, `friend-${a.id}`); })),
+      ...mine.map((p) => rowFor(account(p.acct), `${nameOf(p)}: ${titleOf(p)}`, isCode(p) ? "Sent right away" : "Put into the message box; you press Enter", (t) => { if (prepare(p, t, { focus: true })) scene.hand(from.id, p.id); show(p.id); })),
+      ...(connected() ? peer?.accounts || [] : []).map((a) => rowFor(a, `${friendName()}'s ${a.label}`, `Lands under Drafts; ${friendName()} decides`, (t) => { sendDraft(a.id, t); scene.hand(from.id, `friend-${a.id}`); })),
       !mine.length && !connected() && h("p", {}, "Open a second chat, or connect with your friend, to pass answers on."),
       h("div", { class: "foot" }, cancel()), () => {}];
   },
@@ -1410,6 +1538,22 @@ const dialogs = {
         closeModal();
         changed();
       }];
+  },
+  phone() {
+    const box = h("div", { class: "qr", role: "img", "aria-label": "Code for your iPhone's camera" });
+    // The path only holds the squares that the program has counted.
+    if (modal.qr) box.innerHTML = `<svg viewBox="-3 -3 ${+modal.qr.size + 6} ${+modal.qr.size + 6}" shape-rendering="crispEdges"><path d="${modal.qr.path.replace(/[^Mhvz\d -]/g, "")}"/></svg>`;
+    const add = modal.add ?? !phones.length;
+    if (add && !modal.code && !modal.asked) { modal.asked = true; post("phone_pair"); }
+    if (modal.fresh) return [h("h3", {}, `${modal.fresh} is connected`), h("div", { class: "center" }, critter(COLORS[0], "ready", 84)),
+      h("p", {}, "From now on it finds this computer by itself, from anywhere, as long as ClaudeSync is running here."), h("div", { class: "foot" }, h("button", { class: "primary" }, "Done")), closeModal];
+    return [h("h3", {}, "ClaudeSync on your iPhone"),
+      phones.length > 0 && h("div", { class: "phones" }, phones.map((x) => h("div", { class: "phone" }, icon("phone"), h("span", {}, h("b", {}, x.name), h("small", {}, x.on ? "Connected now" : `Added ${ago(x.since)}`)),
+        h("button", { type: "button", class: modal.sure === x.id ? "danger" : "soft", onclick: () => { if (modal.sure === x.id) { modal.sure = null; post("phone_forget", { id: x.id }); } else { modal.sure = x.id; drawModal(); } } }, modal.sure === x.id ? "Really remove it" : "Remove")))),
+      add ? [h("p", {}, "Point your iPhone's camera at this code. ClaudeSync has to be on the iPhone already."), box, h("p", {}, "Or type this code into the app:"), h("div", { class: "code" }, modal.code || "…")]
+        : h("button", { type: "button", class: "soft", onclick: () => { modal.add = true; drawModal(); } }, "Add another phone"),
+      h("p", {}, "A phone you add can see your chats and use Claude here, just like you at this computer. Your sign-ins stay on this computer. Lost your phone? Remove it here."),
+      h("div", { class: "foot" }, cancel("Close"))];
   },
   room() {
     const error = modal.error;
@@ -1455,8 +1599,12 @@ const dialogs = {
       }];
   },
 };
+let pairingFor = null;
 function drawModal() {
   const el = $("modal");
+  // The code only works while it is on the screen.
+  if (pairingFor && pairingFor !== modal) post("phone_pair_stop");
+  pairingFor = modal?.kind === "phone" ? modal : null;
   el.hidden = !modal;
   $("side").inert = document.querySelector("main").inert = !!modal;
   if (!modal) return el.replaceChildren();
@@ -1484,6 +1632,8 @@ $("past").onclick = () => openModal({ kind: "past", from: panel(active)?.id });
 $("bring").append(icon("down"));
 $("bring").onclick = () => openModal({ kind: "import" });
 $("find").oninput = () => { find = $("find").value; shownChats = 25; drawChats(); };
+$("phone").append(icon("phone"));
+$("phone").onclick = () => openModal({ kind: "phone" });
 $("help").onclick = tour.topics;
 $("shop-toggle").onclick = () => { S.shop = $("shop").hidden; changed(); };
 shop.open($("shop"));
