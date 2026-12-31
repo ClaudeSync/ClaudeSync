@@ -163,7 +163,7 @@ function chatter(el, run) {
   for (const t of run.talk.slice(el._n)) {
     const m = who(t.from);
     el.append(h("div", { class: "said", color: m?.color }, m ? critter(m.color, "ready", 22) : h("span", { class: "me" }, icon("bubble")),
-      h("div", {}, h("small", {}, h("b", {}, m?.name || "You"), ` to ${t.to ? who(t.to)?.name : "everyone"}`, h("time", {}, clock(t.at))), h("div", { class: "md" }, markdown(t.text)))));
+      h("div", {}, h("small", {}, h("b", {}, m?.name || t.by || "You"), ` to ${t.to ? who(t.to)?.name : "everyone"}`, h("time", {}, clock(t.at))), h("div", { class: "md" }, markdown(t.text)))));
   }
   el._n = run.talk.length;
   if (near) el.scrollTop = el.scrollHeight;

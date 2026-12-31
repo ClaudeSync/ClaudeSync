@@ -4,7 +4,7 @@ import { createRequire } from "node:module"; import http from "node:http"; impor
 const { chromium } = createRequire(process.env.PLAYWRIGHT || "/")("playwright");
 const root = new URL("../../", import.meta.url), shots = process.argv[2];
 const kinds = { html: "text/html", css: "text/css", js: "text/javascript", woff2: "font/woff2", txt: "text/plain" };
-const serve = (...dirs) => new Promise((ok) => { const s = http.createServer((q, r) => { const f = q.url === "/" ? "index.html" : q.url.slice(1); for (const d of dirs) try { const b = fs.readFileSync(new URL(d + f, root)); r.setHeader("content-type", kinds[f.split(".").pop()]); return r.end(b); } catch {} r.statusCode = 404; r.end(); }).listen(0, () => ok(s)); });
+const serve = (...dirs) => new Promise((ok) => { const s = http.createServer((q, r) => { if (q.url === "/favicon.ico") { r.statusCode = 204; return r.end(); } const f = q.url === "/" ? "index.html" : q.url.slice(1); for (const d of dirs) try { const b = fs.readFileSync(new URL(d + f, root)); r.setHeader("content-type", kinds[f.split(".").pop()]); return r.end(b); } catch {} r.statusCode = 404; r.end(); }).listen(0, () => ok(s)); });
 const [pcAt, phAt] = await Promise.all([serve("ui/"), serve("ios/ui/", "ui/")]);
 const browser = await chromium.launch(), errors = [];
 let bad = 0;
@@ -140,6 +140,18 @@ await ph.fill("#under textarea", "What is this?"); await ph.click("#under .go");
 one = L("p1"); await one({ type: "assistant", content: [{ type: "text", text: "A single **orange** pixel.\n\n```js\nconst colour = '#d97757';\n```\n\nSee [the page](https://example.org/)." }] }); await one({ type: "result", is_error: false, result: "x" });
 await until("finished answers can be copied", async () => (await ph.locator("#inner .answer:last-of-type .acts button").count()) >= 1); await ph.locator("#inner .acts button").last().click(); await until("the text reaches the phone's clipboard", () => phonePosts.findLast((x) => x.cmd === "copy")?.text.startsWith("A single **orange**"));
 await ph.locator("#inner .a a").click(); await until("links open outside", () => phonePosts.findLast((x) => x.cmd === "open")?.url === "https://example.org/"); await shot("11-answer");
+
+// ---- While Claude works: its steps, a message in between, and the queue
+const user = () => last((x) => x.cmd === "say" && x.message?.type === "user")?.message, words = () => user()?.message.content.at(-1).text;
+await until("Claude rests again", async () => !(await ph.locator("#under .halt").count())); await ph.fill("#under textarea", "Three things, please"); await ph.click("#under .go"); await until("the task arrives", () => words() === "Three things, please"); one = L("p1");
+await one({ type: "assistant", content: [{ type: "tool_use", id: "td1", name: "TodoWrite", input: { todos: [["Write the text", "completed"], ["Choose the colours", "in_progress"], ["Look at it again", "pending"]].map(([content, status]) => ({ content, status, activeForm: content })) } }] });
+await until("the phone shows how far Claude is", async () => /Choose the colours\s*1 of 3/.test(await text("#under .steps-now")), () => text("#under"));
+await ph.click("#under .steps-now button"); ok("a tap shows all steps", (await ph.locator("#under .steps-now li").count()) === 3);
+await ph.fill("#under textarea", "Blue, not red"); await ph.click("#under .go:not(.halt)"); await until("a message goes along while Claude works", () => words() === "Blue, not red" && user().priority === "next", () => JSON.stringify(user()));
+for (const t of ["Then the contact page", "Not this one"]) { await ph.fill("#under textarea", t); await ph.click("#under .wait"); await until(`“${t}” waits`, async () => (await text("#under .later")).includes(t), () => text("#under")); }
+ok("nothing of it was sent", words() === "Blue, not red"); await shot("20-steps");
+await ph.locator('#under .later [aria-label="Throw it away"]').last().click(); await until("one is thrown away", async () => !(await text("#under .later")).includes("Not this one"));
+await one({ type: "result", is_error: false, result: "x" }); await until("the other goes out when Claude is done", () => words() === "Then the contact page"); await until("and leaves the row", async () => await ph.locator("#under .later").isHidden()); await one({ type: "result", is_error: false, result: "x" });
 
 // What the simulator test shows on the phone: `RECORD=ios/desk.json node pocket.mjs`
 if (process.env.RECORD) {

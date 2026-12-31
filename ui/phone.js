@@ -95,7 +95,9 @@ const acts = {
     return el?._more ? { more: el._more() } : { ok: false };
   },
   past: () => ({ list: app.past() }),
-  say: (w, { chat, text, pics }) => app.say(chat, String(text || ""), (Array.isArray(pics) ? pics : []).filter((x) => /^data:image\/(png|jpeg|gif|webp);base64,[\w+/=]+$/.test(x)).slice(0, 6)),
+  say: (w, { chat, text, pics, wait }) => app.say(chat, String(text || ""), (Array.isArray(pics) ? pics : []).filter((x) => /^data:image\/(png|jpeg|gif|webp);base64,[\w+/=]+$/.test(x)).slice(0, 6), wait === true),
+  /** One of the messages that wait for Claude: "send" or "drop". */
+  queue: (w, { chat, item, what }) => app.queue(chat, String(item), what === "send" ? "send" : "drop"),
   stop: (w, { chat, sub }) => app.stop(chat, sub),
   answer: (w, { chat, ask, reply }) => app.answer(chat, ask, reply || {}),
   /** Working without any check can only be switched on at the computer itself. */

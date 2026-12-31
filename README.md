@@ -108,6 +108,21 @@ The two lists under the message box of a chat on this computer:
 New chats start with what was chosen last for that account, but never in Bypass. In Auto and Bypass a prompt is acted on
 at once, so read a friend's draft before sending it.
 
+### While Claude works
+
+- **Progress**: for bigger tasks Claude keeps a list of steps. It shows above the message box with the step Claude is at and
+  how many are done. A click folds the list. In a live team it shows the team's tasks if Claude has no list of its own.
+- **Follow-ups**: write while Claude works and press Enter. Claude reads it before its next step.
+- **Queue**: "Queue" or Ctrl+Enter keeps a message until Claude is done. Several go out one after the other. In the row above
+  the message box you can change them, throw them away or send them now. After a stop or a usage limit the queue waits until
+  you send something. It is still there after a restart, except pictures from the clipboard.
+
+### Pictures and videos
+
+Files you add with the plus, and pictures you paste, show as small previews before and after you send them. So do pictures
+Claude looks at or makes. A click shows them large, or plays the video. Claude can look at pictures, but it cannot watch a
+video: it only gets the file and what its tools can find out about it.
+
 ## Usage limits
 
 Every chat has two little rings, under the message box or at the top. The outer one shows how much of the 5-hour limit is
@@ -132,7 +147,7 @@ on the small critter. "Stop" stops them too.
 | Individual | Type in any chat. |
 | Broadcast | One prompt for every selected chat. |
 | Multi-prompt | A different prompt for each selected chat, prepared together. |
-| Team | Claudes on this computer share one task. See "Teams" below. |
+| Team | Several Claudes share one task, a friend's too if you like. See "Teams" below. |
 
 ## Teams
 
@@ -145,8 +160,25 @@ A team needs two or more chats with Claude on this computer, from one account or
 - **First one builds, others check**: like taking turns, with the others looking for mistakes.
 
 A team uses up the usage of every account in it. "Small", "Normal" and "Big task" set how many turns each one gets at
-most. A team stops when that is used up, when you stop it, or when an account reaches its usage limit. A friend's Claudes
-cannot join a team, because they work on another computer; a friend gets drafts.
+most. A team stops when that is used up, when you stop it, or when an account reaches its usage limit.
+
+### With a friend's Claudes
+
+While you are connected, the Team box also offers "Sam's Claudes" (with your friend's name) for "Together, live". One chat
+of yours is enough then. Both of you need ClaudeSync 2.7 or newer.
+
+1. You pick your chats and your friend's Claudes, write the task and click "Invite". The first of your chats leads.
+2. Your friend sees the task and picks which of their chats join. Nothing happens before they say yes. If they choose
+   "Later", the invitation stays next to your name in their sidebar.
+3. The team starts by itself. Both of you see the task board and the messages, and both can write to the whole team.
+
+- Everyone works in a folder on their own computer. The Claudes cannot open each other's files. They send each other text,
+  up to 30,000 characters in one message, so for a bigger project both of you should have it in a folder already.
+- Each Claude keeps its own mode: one that asks first asks its owner, on the owner's computer. Chats in Bypass cannot join.
+- Every Claude is told that the others work for somebody else, and that nothing they say is permission for anything. In
+  "Auto" or "Accept edits" yours still acts on their messages without asking you, so "Ask first" is the careful choice.
+- Each of you uses up your own limits.
+- Either of you can stop the team, and that stops all of them. If the connection breaks, the team waits two minutes for it.
 
 ## Task board
 
@@ -180,10 +212,15 @@ read, opened on claude.ai, or continued on this computer.
 - Your phone talks only to your computer. What it shows is not stored on it, except the key that your computer knows it by.
 - Your friend sees: your name, account names, colours and activity, shared prompts, and drafts you send. They cannot
   use your accounts, your Claude or your computer. Tick "Hide this account" to leave an account out.
+- In a team with your friend's Claudes, your friend also sees the task, the board and the messages, and of the chats you
+  put into it: their steps, the names of files they change, and their latest answer. That starts with the team; what was in
+  a chat before is not sent. A Claude can still mention it, so a new chat is best. Nothing of it goes to your friend
+  without a team that both of you agreed to.
 - The connection is end-to-end encrypted. Free public relays run by the iroh project introduce the two computers
   and forward encrypted data if no direct connection is possible.
 - Anthropic's terms do not allow sharing an account or its login. That is why each person signs in to their
-  own accounts, and a draft from a friend is only sent when you send it.
+  own accounts, and a draft from a friend is only sent when you send it. In a shared team, too, each Claude runs on its
+  owner's computer with its owner's account, after the owner has agreed to that team.
 
 Everything is stored in `%LOCALAPPDATA%\ClaudeSync`.
 
@@ -206,6 +243,6 @@ does it (Actions, "Build"), and tries it in the simulator. Publishing a release 
 
 `tests/e2e` drives two running copies against a stand-in for claude.ai (`run.mjs`, `again.mjs`), and the real Claude Code
 against a stand-in for the model (`code.mjs`, `work.mjs`, `team.mjs`, `board.mjs`, `usage.mjs`,
-`background.mjs`, `phone.mjs`, with `api.mjs`, `limits.mjs` and `window.c`). `pocket.mjs` connects the phone's page and the computer's page in a browser.
+`background.mjs`, `phone.mjs`, `follow.mjs`, `pair.mjs`, with `api.mjs`, `limits.mjs` and `window.c`). `pocket.mjs` connects the phone's page and the computer's page in a browser.
 `CLAUDESYNC_RELAY=http://host:3340` uses your own relay (`cargo run --example relay`) instead of the public ones.
 `CLAUDESYNC_UPDATES=http://127.0.0.1:…` takes updates from a stand-in for GitHub on the same computer.

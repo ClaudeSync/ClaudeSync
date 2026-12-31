@@ -2,7 +2,7 @@
  "now": 1798687737997,
  "s": {
   "v": 1,
-  "app": "2.6.1",
+  "app": "2.7.0",
   "update": {
    "version": "99.0.0",
    "page": "https://github.com/ClaudeSync/ClaudeSync/releases/latest"
