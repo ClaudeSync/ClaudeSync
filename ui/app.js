@@ -1550,7 +1550,7 @@ const dialogs = {
     return [h("h3", {}, "ClaudeSync on your iPhone"),
       phones.length > 0 && h("div", { class: "phones" }, phones.map((x) => h("div", { class: "phone" }, icon("phone"), h("span", {}, h("b", {}, x.name), h("small", {}, x.on ? "Connected now" : `Added ${ago(x.since)}`)),
         h("button", { type: "button", class: modal.sure === x.id ? "danger" : "soft", onclick: () => { if (modal.sure === x.id) { modal.sure = null; post("phone_forget", { id: x.id }); } else { modal.sure = x.id; drawModal(); } } }, modal.sure === x.id ? "Really remove it" : "Remove")))),
-      add ? [h("p", {}, "Point your iPhone's camera at this code. ClaudeSync has to be on the iPhone already."), box, h("p", {}, "Or type this code into the app:"), h("div", { class: "code" }, modal.code || "…")]
+      add ? [h("p", {}, "Put ClaudeSync.ipa on your iPhone first (the README says how). Then point its camera at this code."), box, h("p", {}, "Or type this code into the app:"), h("div", { class: "code" }, modal.code || "…")]
         : h("button", { type: "button", class: "soft", onclick: () => { modal.add = true; drawModal(); } }, "Add another phone"),
       h("p", {}, "A phone you add can see your chats and use Claude here, just like you at this computer. Your sign-ins stay on this computer. Lost your phone? Remove it here."),
       h("div", { class: "foot" }, cancel("Close"))];

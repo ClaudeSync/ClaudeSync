@@ -3,7 +3,8 @@
 ![Two chats side by side with their activity and the workshop](docs/app.jpg)
 
 All your Claudes side by side in one Windows window: simple chats that work on your computer, Claude's terminal,
-or the claude.ai page. They can work on a task as a team, and a friend can join in from another computer.
+or the claude.ai page. They can work on a task as a team, a friend can join in from another computer, and you can see
+and steer everything from your iPhone.
 Unofficial and free: not made by or affiliated with Anthropic.
 
 ## Installing
@@ -33,6 +34,37 @@ Claude is done or needs your OK, Windows shows a notification. To really quit, r
 
 Claude Code is installed from Anthropic's site with one click if it is missing. Each account signs in on Claude's own
 page. On claude.ai use "Continue with email": Google may refuse to sign in inside apps.
+
+## On your iPhone
+
+<img src="docs/phone.png" alt="The iPhone app: all chats, one chat with a question, and the task board" width="720">
+
+The iPhone app shows the chats, limits, workshop, task board and past chats of your computer. You can write to your
+Claudes, send them photos, give or refuse your OK, change mode and model, start and stop. It needs iOS 16.4 or newer.
+
+**Putting it on the iPhone.** It is not in the App Store, so it is "sideloaded" with your own Apple ID, for example from
+Windows with [Sideloadly](https://sideloadly.io):
+
+1. Install Sideloadly. It also needs iTunes from Apple's site, not the one from the Microsoft Store.
+2. Connect the iPhone with a cable, drop `ClaudeSync.ipa` into Sideloadly, enter your Apple ID and press **Start**.
+3. On the iPhone, allow it under **Settings, General, VPN & Device Management**, and turn on **Settings, Privacy &
+   Security, Developer Mode**.
+
+With a free Apple ID, Apple lets the app run for 7 days. After that do step 2 again: the app stays connected. Sideloadly
+can also renew it by itself.
+
+**Connecting it.** Click the little phone at the top right of ClaudeSync on the computer and point the iPhone's camera at
+the code, or type the code into the app. A code works once, and only while it is on the screen. After that the phone finds
+the computer by itself, at home and on the go.
+
+Good to know:
+
+- The computer does the work. It has to be on, not asleep, with ClaudeSync running; in the background is enough.
+- iOS stops the connection when the app is closed. So there are no notifications on the phone; what happened
+  meanwhile is there when you open it.
+- Whoever holds the unlocked phone can use your Claudes. If you lose it, remove it on the computer with the little phone.
+  "Bypass" can only be turned on at the computer.
+- claude.ai chats open in Claude's own app, and chats in the terminal style can be switched to the app style.
 
 ## Model, effort and modes
 
@@ -124,6 +156,7 @@ read, opened on claude.ai, or continued on this computer.
   passwords or keys. Each account has its own browser profile and its own Claude Code folder.
 - Usage limits: Claude Code asks Anthropic for them with its own sign-in and gives ClaudeSync only the numbers. They are not
   stored, and your friend does not see them.
+- Your phone talks only to your computer. What it shows is not stored on it, except the key that your computer knows it by.
 - Your friend sees: your name, account names, colours and activity, shared prompts, and drafts you send. They cannot
   use your accounts, your Claude or your computer. Tick "Hide this account" to leave an account out.
 - The connection is end-to-end encrypted. Free public relays run by the iroh project introduce the two computers
@@ -147,7 +180,10 @@ On Linux:
     cargo build --release --target x86_64-pc-windows-gnu
     cargo test && node --test tests/*.test.mjs
 
+The iPhone app is in `ios`. On a Mac with Xcode, `ios/build.sh` makes `ios/dist/ClaudeSync.ipa`; without a Mac, GitHub
+does it (Actions, "iPhone app"), and tries it in the simulator. `cargo run` in `ios` shows the app in a window on Linux.
+
 `tests/e2e` drives two running copies against a stand-in for claude.ai (`run.mjs`, `again.mjs`), and the real Claude Code
 against a stand-in for the model (`code.mjs`, `work.mjs`, `team.mjs`, `board.mjs`, `usage.mjs`,
-`background.mjs`, with `api.mjs`, `limits.mjs` and `window.c`). `CLAUDESYNC_RELAY=http://host:3340`
-uses your own relay (`cargo run --example relay`) instead of the public ones.
+`background.mjs`, `phone.mjs`, with `api.mjs`, `limits.mjs` and `window.c`). `pocket.mjs` connects the phone's page and the computer's page in a browser.
+`CLAUDESYNC_RELAY=http://host:3340` uses your own relay (`cargo run --example relay`) instead of the public ones.

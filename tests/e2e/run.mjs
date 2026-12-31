@@ -43,7 +43,7 @@ async function addAccount(app, label, user) {
 
 await Promise.all([hello(a, "Sam"), hello(b, "Alex")]);
 await click(b, "Skip the tour"); let steps = 1; while (steps < 30 && !(await a.app("document.querySelector('.guide h3').textContent")).startsWith("That")) { await a.app("document.querySelector('.guide .foot .primary').click()"); await wait(60); steps++; }
-await click(a, "Start", ".guide"); ok(`tour has ${steps} steps and ends`, steps === 15 && await a.app("document.querySelector('#tour').hidden && !document.querySelector('main').inert"));
+await click(a, "Start", ".guide"); ok(`tour has ${steps} steps and ends`, steps === 16 && await a.app("document.querySelector('#tour').hidden && !document.querySelector('main').inert"));
 await shot(a, "1-start");
 work = await addAccount(a, "Work", "alice");
 ok("sign in through a pasted link");
