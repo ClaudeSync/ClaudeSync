@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ClaudeSync</title>
+<link rel="stylesheet" href="/xterm/xterm.css">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<aside id="side">
+  <h1>ClaudeSync</h1>
+  <button class="text" id="new"></button>
+  <div class="scroll">
+    <div class="group" id="accounts"><h2>Accounts</h2><button class="icon" id="add" title="Add account" aria-label="Add account"></button></div>
+    <div id="mine"></div>
+    <div class="group" id="friend-head"><h2>Friend</h2></div>
+    <div id="friend"></div>
+    <div class="group" id="chats-head"><h2>Chats</h2><button class="icon" id="past" title="All past chats" aria-label="All past chats"></button><button class="icon" id="bring" title="Bring in chats from claude.ai" aria-label="Bring in chats from claude.ai"></button></div>
+    <input type="text" id="find" placeholder="Search chats" aria-label="Search chats" hidden>
+    <div id="chats"></div>
+  </div>
+  <button id="me"></button>
+</aside>
+<main>
+  <header id="top">
+    <button class="icon" id="toggle-side" title="Show or hide the sidebar" aria-label="Show or hide the sidebar"></button>
+    <div class="seg" id="cols" role="group" aria-label="Chats per row"></div>
+    <button class="text" id="even">Even sizes</button>
+    <span class="grow"></span>
+    <button class="text" id="board-toggle" title="What your Claudes do and plan, on sticky notes"></button>
+    <button class="text" id="shop-toggle" title="Watch your Claudes at work"></button>
+    <button class="text" id="shared-toggle"></button>
+    <button class="icon" id="help" title="How everything works" aria-label="How everything works">?</button>
+  </header>
+  <div id="middle">
+    <section id="grid"></section>
+    <aside id="shared" hidden></aside>
+    <aside id="board" aria-label="Task board" hidden></aside>
+  </div>
+  <section id="shop" aria-label="Workshop: what your Claudes are doing" hidden></section>
+  <div id="notice" role="status" hidden></div>
+  <footer id="bar">
+    <div class="bar-top">
+      <div class="seg" id="modes" role="group" aria-label="Prompt mode"></div>
+      <span id="hint"></span>
+    </div>
+    <div id="composer"></div>
+  </footer>
+</main>
+<div id="modal" hidden></div>
+</body>
+</html>
