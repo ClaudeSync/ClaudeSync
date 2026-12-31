@@ -12,12 +12,15 @@ use iroh::{
     endpoint::{Connection, PortmapperConfig, QuicTransportConfig, RecvStream, SendStream, presets},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tokio::{sync::mpsc, time::{sleep, timeout}};
 
 const ALPN: &[u8] = b"claudesync/1";
 const MAX_FRAME: usize = 2 << 20;
+/// The interface sends at most 300 kB at once for a shared team.
+const MAX_TEAM: usize = 512 << 10;
 const CLOSE_LEFT: u32 = 1;
 const CLOSE_REPLACED: u32 = 2;
 const CLOSE_REFUSED: u32 = 3;
@@ -96,6 +99,9 @@ pub struct Presence {
     /// What the person is looking at, e.g. the label of the focused account.
     pub focus: Option<String>,
     pub accounts: Vec<Account>,
+    /// This version can bring its Claudes into a team with the friend's. Older ones say nothing about it.
+    #[serde(default)]
+    pub teams: bool,
 }
 
 /// Everything that ever travels between the two computers.
@@ -108,6 +114,9 @@ pub enum Msg {
     Draft { id: String, account: String, text: String },
     /// The draft was stored on the other side.
     Got { id: String },
+    /// Part of a team over two computers. The interface checks every part of it (ui/pair.js), and does nothing with it
+    /// before the person has said yes to that team.
+    Team { id: String, body: Value },
 }
 
 impl Msg {
@@ -139,6 +148,12 @@ impl Msg {
                 clamp(text, MAX_TEXT);
             }
             Msg::Got { id } => clamp(id, 64),
+            Msg::Team { id, body } => {
+                clamp(id, 64);
+                if body.to_string().len() > MAX_TEAM {
+                    *body = Value::Null;
+                }
+            }
         }
         self
     }

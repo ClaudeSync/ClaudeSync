@@ -1,7 +1,7 @@
 //! The window, the interface view, and the glue between interface, account panels and room.
 use crate::{claude::{self, Agent, Home, Output, Start, Task, Term}, panel::{self, Panel, Report}, setup, sys, tray::Tray};
 use anyhow::{Context, Result};
-use claudesync::{chats, notes::{Note, Notes}, phone::{Computer, Door, DoorEvent, Pairing, Phone}, policy, room::{self, Event as RoomEvent, Msg, Net, Presence, Role, Room, Status}, store::Store, update::{self, Plan, Ready, Release}};
+use claudesync::{chats, media, notes::{Note, Notes}, phone::{Computer, Door, DoorEvent, Pairing, Phone}, policy, room::{self, Event as RoomEvent, Msg, Net, Presence, Role, Room, Status}, store::Store, update::{self, Plan, Ready, Release}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -25,7 +25,7 @@ const FILL: &str = include_str!("fill.js");
 const RESTARTED: &str = "--restarted";
 /// Quits a running ClaudeSync, also when it is in the background.
 const QUIT: &str = "--quit";
-pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'";
+pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'";
 /// Set once the interface has answered for the first time.
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -160,6 +160,8 @@ enum Cmd {
     Note { note: Note },
     Draft { id: String, account: String, text: String },
     Got { id: String },
+    /// Part of a team over two computers, for the friend's side.
+    Team { id: String, body: Value },
     External { url: String },
     /// Gives the keyboard back to the interface.
     FocusUi,
@@ -343,6 +345,9 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/markdown.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/markdown.js")),
         "/team.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/team.js")),
         "/crew.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/crew.js")),
+        "/media.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/media.js")),
+        "/queue.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/queue.js")),
+        "/pair.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/pair.js")),
         "/usage.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/usage.js")),
         "/stickies.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/stickies.js")),
         "/board.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/board.js")),
@@ -404,14 +409,29 @@ fn start() -> Result<()> {
         .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI")
         .with_profile_name("interface")
         .with_background_color((24, 25, 28, 255))
-        .with_custom_protocol("app".into(), |_, request| {
+        .with_asynchronous_custom_protocol("app".into(), |_, request, responder| {
+            // Pictures and videos can be large, so they are read next to everything else.
+            if request.uri().path() == "/media" {
+                std::thread::spawn(move || {
+                    let range = request.headers().get("Range").and_then(|r| r.to_str().ok());
+                    let a = media::answer(request.uri().query().unwrap_or_default(), range);
+                    // As a page of its own, a picture could not do anything either.
+                    let mut response = Response::builder().status(a.status).header("Content-Type", a.kind).header("Accept-Ranges", "bytes")
+                        .header("X-Content-Type-Options", "nosniff").header("Cache-Control", "no-cache").header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+                    if let Some(range) = a.range {
+                        response = response.header("Content-Range", range);
+                    }
+                    responder.respond(response.body(Cow::<[u8]>::Owned(a.body)).unwrap());
+                });
+                return;
+            }
             let (status, kind, body) = match asset(request.uri().path()) {
                 Some((kind, body)) => (200, kind, body),
                 None => (404, "text/plain", &b"not found"[..]),
             };
-            Response::builder().status(status).header("Content-Type", kind)
+            responder.respond(Response::builder().status(status).header("Content-Type", kind)
                 .header("Content-Security-Policy", CSP)
-                .body(Cow::Borrowed(body)).unwrap()
+                .body(Cow::Borrowed(body)).unwrap());
         })
         .with_navigation_handler(|to| to.starts_with("http://app.localhost/") || to.starts_with("app://"))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
@@ -891,6 +911,7 @@ impl App {
             }
             Cmd::Draft { id, account, text } => self.send(Msg::Draft { id, account, text }),
             Cmd::Got { id } => self.send(Msg::Got { id }),
+            Cmd::Team { id, body } => self.send(Msg::Team { id, body }),
             Cmd::External { url } => sys::open_external(&url),
             Cmd::Attention { text } if self.hidden => self.tray.say(&text),
             Cmd::Attention { .. } => self.shell.window.request_user_attention(Some(UserAttentionType::Informational)),

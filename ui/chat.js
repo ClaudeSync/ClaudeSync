@@ -5,6 +5,8 @@ import { select } from "./menu.js";
 import { BYPASS, modeButton, modelButton, modelOf, modeName, readModels } from "./modes.js";
 import { critter } from "./critter.js";
 import { ALLOW, SERVER, serve, teamTool } from "./crew.js";
+import { kindOf, preview } from "./media.js";
+import * as queue from "./queue.js";
 import { follow } from "./stickies.js";
 import { markdown, copyButton } from "./markdown.js";
 import { cut } from "./phone.js";
@@ -12,7 +14,7 @@ import { Terminal } from "./xterm/xterm.js";
 import { FitAddon } from "./xterm/fit.js";
 import { WebLinksAddon } from "./xterm/links.js";
 
-/** Filled in by app.js: state(), live, account(), changed(), save(), log(), notify(), pass(), turn(), scene(), openWeb(), and for live teams inTeam(), word(), teamCall(), noTeam(), wrote(), colorOf(), and planDone() for the task board, limit(), usage() and usageSign() for the usage limits. */
+/** Filled in by app.js: state(), live, account(), changed(), save(), log(), notify(), pass(), turn(), scene(), openWeb(), and for live teams inTeam(), word(), teamCall(), noTeam(), shared(), look() for a picture or video, teamTasks(), wrote(), colorOf(), and planDone() for the task board, limit(), usage() and usageSign() for the usage limits. */
 let app;
 export const connect = (a) => { app = a; };
 
@@ -60,7 +62,7 @@ export const planOf = (a) => { const c = a.code && checks.get(a.code.own ? a.id 
 
 export function build(p, e) {
   const c = app.live.get(p.id).code = { run: 0, on: false, task: "chat", cards: new Map(), asks: new Map(), refused: new Set(), text: null, last: null, talk: [], images: [], files: [], view: null, loaded: false, next: null,
-    helpers: new Map(), sub: null, asked: new Map(), team: false, trail: [], step: "", plan: [], writes: new Map(), free: false, renew: false, helped: false, said: "" };
+    helpers: new Map(), sub: null, asked: new Map(), team: false, trail: [], step: "", plan: [], writes: new Map(), kept: new Map(), paused: false, soon: false, followed: false, free: false, renew: false, helped: false, said: "" };
   e.card = h("div", { class: "stage" });
   e.termStrip = h("div", { class: "strip" });
   e.termBox = h("div", { class: "term" });
@@ -74,13 +76,15 @@ export function build(p, e) {
   e.subFoot = h("div", { class: "strip readfoot" });
   e.input = h("textarea", { rows: 1, placeholder: "Message Claude", "aria-label": `Message ${app.account(p.acct).label}`, value: p.draft,
     oninput: () => { p.draft = e.input.value; grow(e); drawFoot(p); app.save(); },
-    onkeydown: (ev) => { if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); submit(p); } },
+    onkeydown: (ev) => { if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); submit(p, ev.ctrlKey); } },
     onpaste: (ev) => paste(p, ev) });
   e.extras = h("div", { class: "extras" });
   e.foot = h("div", { class: "foot" });
+  e.plan = h("div", { class: "progress" });
+  e.queue = h("div", { class: "queue", "aria-label": "Messages for later" });
   e.box = h("div", { class: "cbox" }, e.extras, e.input, e.foot);
   e.readFoot = h("div", { class: "strip readfoot" });
-  e.chat = h("div", { class: "chat" }, e.subs, e.msgs, e.lane, h("div", { class: "under" }, e.box, e.readFoot, e.subFoot));
+  e.chat = h("div", { class: "chat" }, e.subs, e.msgs, e.lane, h("div", { class: "under" }, e.plan, e.queue, e.box, e.readFoot, e.subFoot));
   e.code = h("div", { class: "cc" }, e.card, e.termPane, e.chat);
   new ResizeObserver(() => fit(p)).observe(e.termBox);
   e.msgs.addEventListener("scroll", () => { c.away = e.msgs.scrollHeight - e.msgs.scrollTop - e.msgs.clientHeight > 60; });
@@ -115,6 +119,8 @@ export function drawChat(p, l) {
     if (empty) draw(e.hello, [app.state().me.name, a.color, p.folder, folders.known, past, p.mode], () => hello(p, a, past));
     drawSubs(p, l, a);
     e.box.hidden = p.kind === "read" || !!c.sub;
+    drawProgress(p, c, e);
+    drawQueue(p, l);
     e.readFoot.hidden = p.kind !== "read";
     if (p.kind === "read") draw(e.readFoot, [p.chat], () => [h("p", {}, "Brought in from your claude.ai export."),
       h("button", { class: "soft", onclick: () => app.openWeb(p.acct, `https://claude.ai/chat/${p.chat}`) }, "Open on claude.ai"),
@@ -181,6 +187,94 @@ function begin(p) {
   setFolder(p, p.folder);
 }
 
+// ---------------------------------------------------------------- Progress and queue
+
+const RING = 2 * Math.PI * 6;
+/** Claude's own list for the work at hand, above the message box, as in Claude's app. In a live team without one, the team's tasks. */
+function drawProgress(p, c, e) {
+  const own = todoOf(p), team = own.length ? [] : app.teamTasks(p.id), plan = own.length ? own : team, open = app.state().progress !== false;
+  e.plan.hidden = !plan.length || e.box.hidden;
+  draw(e.plan, [plan.map((t) => [t.title, t.state, t.who]), open, team.length > 0], () => {
+    if (!plan.length) return null;
+    const { done, all, now } = queue.progress(plan), over = done === all;
+    const ring = h("span", { class: "dial" });
+    ring.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle class="fill" cx="8" cy="8" r="6" stroke-dasharray="${(done / all) * RING} ${RING}" transform="rotate(-90 8 8)"/></svg>`;
+    return [h("button", { type: "button", class: "phase", "aria-expanded": String(open), title: open ? "Hide the steps" : "Show the steps", onclick: () => { app.state().progress = !open; app.changed(); } },
+      ring, h("span", { class: "now" }, over ? "All steps done" : now), h("small", {}, `${team.length ? "Team, " : ""}${done} of ${all}`), icon("open")),
+      open && h("ul", {}, plan.map((t) => h("li", { class: t.state }, h("span", { class: "dot" }, t.state === "done" ? icon("check") : null), h("span", {}, t.title), t.who && h("small", {}, t.who))))];
+  });
+  // The step that Claude is at stays in view, without moving anything else.
+  const list = e.plan.querySelector("ul"), at = list?.querySelector(".doing");
+  if (at && list._at !== at) { list._at = at; list.scrollTop = at.offsetTop - list.offsetTop - 40; }
+}
+function drawQueue(p, l) {
+  const c = l.code, e = l.els, list = p.queue || [], busy = working_(p, l), team = app.inTeam(p.id);
+  e.queue.hidden = !list.length || e.box.hidden;
+  draw(e.queue, [list, busy, c.paused, team, [...c.kept.keys()]], () => list.length > 0 && [h("p", {}, icon("queue"), queue.words(list.length, { busy, paused: c.paused, team })),
+    ...list.map((q) => h("div", { class: "later" }, h("span", { class: "text", title: q.text }, q.text || "Without words"),
+      (q.files?.length > 0 || q.pics > 0) && h("small", {}, [q.files?.length && plural(q.files.length, "file"), q.pics && (c.kept.has(q.id) ? plural(q.pics, "picture") : `${plural(q.pics, "picture")} not kept`)].filter(Boolean).join(", ")),
+      h("button", { type: "button", class: "text", title: busy ? "Claude reads it before its next step" : "Send it now", onclick: () => sendQueued(p, q.id) }, "Send now"),
+      iconButton("edit", "Change it", () => editQueued(p, q.id)), iconButton("trash", "Throw it away", () => { queue.take(p, c.kept, q.id); app.changed(); })))]);
+}
+/** Whether a new message would come in the middle of something. */
+const working_ = (p, l) => l.status === "generating" || !!l.code.next;
+function editQueued(p, id) {
+  const c = code(p), q = queue.take(p, c.kept, id);
+  if (!q) return;
+  p.draft = [p.draft.trim(), q.text].filter(Boolean).join("\n\n");
+  c.files = [...new Set([...c.files, ...q.files])];
+  c.images = [...c.images, ...q.images];
+  app.refill(true);
+  grow(app.live.get(p.id).els);
+  app.changed();
+  focus(p);
+}
+export function sendQueued(p, id) {
+  const l = app.live.get(p.id), c = l.code, q = queue.take(p, c.kept, id);
+  if (!q) return false;
+  // The parts are taken out while they are sent, and what is in the message box stays there.
+  const parts = { files: q.files, images: q.images };
+  const ok = app.inTeam(p.id) && q.text && !q.files.length && !q.images.length ? app.word(p, q.text) : working_(p, l) || app.inTeam(p.id) ? followUp(p, q.text, parts) : say(p, q.text, parts);
+  if (!ok) queue.back(p, c.kept, q);
+  app.changed();
+  return ok;
+}
+export const dropQueued = (p, id) => { const q = queue.take(p, code(p).kept, id); app.changed(); return !!q; };
+/** After a stop or a failure, the queue waits until the person sends something again. */
+export const held = (p, on) => { const c = code(p); if (c) c.paused = on; };
+/** The next message in the row goes out, once Claude is really done. After a stop or a limit nothing starts by itself. */
+export function goOn(p) {
+  const l = app.live.get(p.id), c = l?.code;
+  if (!c || !p.queue?.length || c.paused || app.inTeam(p.id) || !usable(p) || busy(p)) return false;
+  return sendQueued(p, p.queue[0].id);
+}
+/** A message that came while Claude Code was being started anew goes out once the chat is there again. */
+function soon(p) {
+  const c = code(p);
+  if (!c?.soon || c.next) return;
+  c.soon = false;
+  goOn(p);
+}
+/** For a message that is to wait until Claude is done. */
+export function later(p, text, parts = code(p)) {
+  const c = code(p);
+  queue.add(p, c.kept, { id: uuid(), text, files: parts.files, images: parts.images });
+  // What was on hold has been sent or thrown away meanwhile: this is a new row.
+  if (p.queue.length === 1) c.paused = false;
+  if (c.next) c.soon = true;
+  Object.assign(parts, { files: [], images: [] });
+  app.changed();
+  return true;
+}
+/** A message in the middle of the work. Claude Code gives it to the model before its next step, or starts anew with it
+    if the work was just finished. */
+export function followUp(p, text, parts = code(p)) {
+  const l = app.live.get(p.id), c = l?.code;
+  if (!c || c.next || !usable(p)) return false;
+  if (l.status === "generating") c.followed = true;
+  return tell(p, text, true, parts);
+}
+
 // ---------------------------------------------------------------- Input
 
 function drawFoot(p) {
@@ -188,23 +282,26 @@ function drawFoot(p) {
   const empty = !p.draft.trim() && !c.images.length && !c.files.length;
   draw(e.extras, [p.carry?.title, c.files, c.images.map((i) => i.id)], () => [
     p.carry && h("span", { class: "tag" }, icon("chat"), h("span", {}, `Goes on from: ${p.carry.title}`), iconButton("close", "Do not send the earlier chat along", () => { p.carry = null; app.changed(); })),
-    ...c.files.map((f) => h("span", { class: "tag", title: f }, icon("file"), h("span", {}, baseName(f)), iconButton("close", `Remove ${baseName(f)}`, () => { c.files = c.files.filter((x) => x !== f); drawFoot(p); }))),
-    ...c.images.map((i) => h("span", { class: "tag pic" }, h("img", { src: i.src, alt: "Pasted picture" }), iconButton("close", "Remove picture", () => { c.images = c.images.filter((x) => x !== i); drawFoot(p); })))]);
-  // While only helpers are at work, Claude takes new messages.
-  // In a live team, a Claude at work can be spoken to as well.
-  const halt = (busy && !(app.inTeam(p.id) && !empty)) || (l.helping > 0 && empty);
-  draw(e.foot, [halt, empty, p.mode, p.model, p.effort, p.begun && p.folder, a.models, app.usageSign(p)], () => [
+    ...c.files.map((f) => h("span", { class: `tag ${kindOf(f) ? "pic" : ""}`, title: f }, kindOf(f) ? preview({ path: f }, app.look) : icon("file"), !kindOf(f) && h("span", {}, baseName(f)), iconButton("close", `Remove ${baseName(f)}`, () => { c.files = c.files.filter((x) => x !== f); drawFoot(p); }))),
+    ...c.images.map((i) => h("span", { class: "tag pic" }, preview({ src: i.src, name: "Pasted picture" }, app.look), iconButton("close", "Remove picture", () => { c.images = c.images.filter((x) => x !== i); drawFoot(p); })))]);
+  // Claude takes messages while it works, too. With something written, there is a button for each way to send it.
+  const halt = busy || (l.helping > 0 && empty), team = app.inTeam(p.id);
+  e.input.placeholder = busy ? "Add something while Claude works" : "Message Claude";
+  draw(e.foot, [halt, busy, team, empty, p.mode, p.model, p.effort, p.begun && p.folder, a.models, app.usageSign(p)], () => [
     iconButton("plus", "Add files", () => post("pick", { id: p.id, what: "files", folder: p.folder || null })),
     modeButton(p, a, (v) => setMode(p, v)),
     p.begun && h("button", { class: "text opt", title: `Open ${p.folder}`, onclick: () => post("open_folder", { path: p.folder }) }, icon("folder"), h("span", {}, baseName(p.folder))),
     h("span", { class: "grow" }),
     modelButton(p, a, (v) => setModel(p, v), (v) => setEffort(p, v)),
     app.usage(p),
-    halt ? iconButton("stop", "Stop", () => stop(p), "go halt") : h("button", { type: "button", class: "icon go", title: "Send (Enter)", "aria-label": "Send", disabled: empty, onclick: () => submit(p) }, icon("send"))]);
+    halt && iconButton("stop", "Stop", () => stop(p), "go halt"),
+    busy && !empty && !team && h("button", { type: "button", class: "soft wait", title: "Claude gets it when it is done (Ctrl+Enter)", onclick: () => submit(p, true) }, "Queue"),
+    (!halt || !empty) && h("button", { type: "button", class: "icon go", title: busy ? "Send now, Claude reads it before its next step (Enter)" : "Send (Enter)", "aria-label": "Send", disabled: empty, onclick: () => submit(p) }, icon("send"))]);
 }
 const choose = (p, what) => { const a = app.account(p.acct); a.pick = { ...a.pick, ...what }; };
 export function setMode(p, mode, sure) {
   if (mode === p.mode) return;
+  if (mode === BYPASS && app.shared(p.id)) return app.notify("Not while a friend's Claudes are in the team. What they write could make this one do something nobody has checked.", true);
   if (mode === BYPASS && !sure) return app.bypass(p);
   const c = code(p), before = p.mode;
   p.mode = mode;
@@ -269,27 +366,28 @@ export function picked({ id, what, paths }) {
   if (what === "folder") setFolder(p, paths[0]);
   else { c.files = [...new Set([...c.files, ...paths])]; drawFoot(p); }
 }
-function submit(p) {
-  const text = p.draft.trim(), c = code(p);
+/** Sends what is in the message box. With `wait` it is for after the work at hand. */
+function submit(p, wait = false) {
+  const text = p.draft.trim(), c = code(p), l = app.live.get(p.id);
   if (!text && !c.images.length && !c.files.length) return;
-  if (app.inTeam(p.id) && text ? app.word(p, text) : say(p, text)) { p.draft = ""; app.refill(true); grow(app.live.get(p.id).els); app.changed(); }
+  if (app.inTeam(p.id) && text ? app.word(p, text) : !working_(p, l) ? say(p, text) : wait || c.next ? later(p, text) : followUp(p, text)) { p.draft = ""; app.refill(true); grow(app.live.get(p.id).els); app.changed(); }
 }
 const plain = (s) => s.replace(/["<>\r\n]+/g, " ").trim().slice(0, 80);
 
 /** Sends a message to Claude Code, which is made for being used by other programs. */
-export function say(p, text) {
+export function say(p, text, parts = code(p)) {
   const l = app.live.get(p.id), c = l?.code;
   if (!c || l.status === "generating" || p.kind !== "code") return false;
   if (stage(p) !== "ready") { app.notify(`${app.account(p.acct).label}: finish setting up Claude Code first.`, true); return false; }
   if (p.style === "term") return typeInto(p, text);
   if (c.next) return false;
-  if (anew(p, c, () => say(p, text))) return true;
-  const { full, content } = compose(p, c, text);
+  if (anew(p, c, () => say(p, text, parts))) return true;
+  const { full, content } = compose(p, parts, text);
   if (!p.begun) { p.begun = true; setFolder(p, p.folder); }
   c.loaded = true;
   if (!p.title) p.title = headline(text) || "New chat";
-  bubble(p, l, full, c.images.map((i) => i.src));
-  forget(p, c);
+  bubble(p, l, full, parts.images.map((i) => i.src));
+  forget(p, parts);
   transmit(p, l, content);
   app.log(p, "Message sent");
   app.sent(p, text);
@@ -323,24 +421,24 @@ function transmit(p, l, content, more = {}) {
   if (c.plan.length && c.plan.every((t) => t.state === "done")) { app.planDone(p, c.plan); c.plan = []; }
   Object.assign(l, { status: "generating", since: Date.now(), waiting: false });
   clearTimeout(c.settle);
-  Object.assign(c, { stopped: false, failed: false, away: false, steps: 0, helped: l.helping > 0, halt: 0, hushed: false, said: "", sub: null });
+  Object.assign(c, { stopped: false, failed: false, away: false, steps: 0, helped: l.helping > 0, halt: 0, hushed: false, said: "", sub: null, paused: false, followed: false });
   working(p, l, "Thinking…");
   app.scene(p, "think");
 }
 /** A message in a live team. Unlike say(), it also reaches a Claude that is at work: Claude Code gives it to the model
     before the next step. Without `mine` it is marked as not coming from the person, so it can never pass for their word. */
-export function tell(p, text, mine) {
+export function tell(p, text, mine, parts = code(p)) {
   const l = app.live.get(p.id), c = l?.code;
   if (!c || !usable(p)) return false;
-  if (c.next) { const first = c.next; c.next = () => { first(); tell(p, text, mine); }; return true; }
+  if (c.next) { const first = c.next; c.next = () => { first(); tell(p, text, mine, parts); }; return true; }
   const free = l.status !== "generating";
-  if (mine && free) return say(p, text);
-  if (free && anew(p, c, () => tell(p, text, mine))) return true;
-  const { full, content } = mine ? compose(p, c, text) : { full: text, content: [{ type: "text", text }] };
-  bubble(p, l, full, mine ? c.images.map((i) => i.src) : []);
-  if (mine) forget(p, c);
+  if (mine && free) return say(p, text, parts);
+  if (free && anew(p, c, () => tell(p, text, mine, parts))) return true;
+  const { full, content } = mine ? compose(p, parts, text) : { full: text, content: [{ type: "text", text }] };
+  bubble(p, l, full, mine ? parts.images.map((i) => i.src) : []);
+  if (mine) forget(p, parts);
   transmit(p, l, content, { ...(mine ? {} : { isSynthetic: true }), ...(free ? {} : { priority: "next" }) });
-  if (mine) app.sent(p, text);
+  if (mine) app.sent(p, text, true);
   return true;
 }
 /** A Claude in a live team gets the team's tools, over the connection that is there anyway. */
@@ -387,7 +485,7 @@ export function stop(p) {
   closeAsks(p, l);
   if (l.status === "generating") { c.stopped = true; control(p, { subtype: "interrupt" }); }
   // Claude Code would now start an answer about each of the stopped helpers, or about what a teammate wrote. That has to stop as well.
-  if (l.helping > 0 || c.team) c.halt = Date.now() + 10000;
+  if (l.helping > 0 || c.team || c.followed) c.halt = Date.now() + 10000;
   for (const x of c.helpers.values()) stopHelper(p, x);
   app.redraw(p);
 }
@@ -435,14 +533,14 @@ function bubble(p, l, text, pictures = [], names = []) {
   }
   if (m.kind === "start") return put(l, h("details", { class: "u team" }, h("summary", {}, m.title, h("span", { class: "muted" }, m.lead ? " · leads the team" : " · in the team")), h("div", { class: "md" }, markdown(m.text))), () => ({ k: "d", title: m.title, sub: m.lead ? "leads the team" : "in the team", text: cut(m.text) }));
   if (m.kind === "team") return put(l, h("details", { class: "u team" }, h("summary", {}, `Team, round ${m.round} of ${m.rounds}`, m.from && h("span", { class: "muted" }, ` from ${m.from}`)), h("div", { class: "md" }, markdown(m.text))), () => ({ k: "d", title: `Team, round ${m.round} of ${m.rounds}`, sub: m.from ? `from ${m.from}` : "", text: cut(m.text) }));
-  const files = [];
-  const words = m.text.replace(/(?:^|\n)@"([^"\n]+)"/g, (_, f) => { files.push(baseName(f)); return ""; }).trim();
+  const files = [], shown = pictures.map((src) => ({ src }));
+  const words = m.text.replace(/(?:^|\n)@"([^"\n]+)"/g, (_, f) => { if (kindOf(f)) shown.push({ path: f }); else files.push(baseName(f)); return ""; }).trim();
   put(l, h("div", { class: "u" },
     m.team && h("span", { class: "tag" }, icon("share"), h("span", {}, "To the whole team")),
     m.carry !== null && m.carry !== undefined && h("span", { class: "tag" }, icon("chat"), h("span", {}, `Goes on from: ${m.carry}`)),
-    pictures.map((src) => h("img", { src, alt: "Picture" })), words && h("div", {}, words),
+    shown.length > 0 && h("div", { class: "shots" }, shown.map((x) => preview(x, app.look))), words && h("div", {}, words),
     [...names, ...files].map((n) => h("span", { class: "tag" }, icon("file"), h("span", {}, n)))),
-  () => ({ k: "u", text: cut(words), tags: [m.team && "To the whole team", m.carry != null && `Goes on from: ${m.carry}`, ...names, ...files, pictures.length && plural(pictures.length, "picture")].filter(Boolean) }));
+  () => ({ k: "u", text: cut(words), tags: [m.team && "To the whole team", m.carry != null && `Goes on from: ${m.carry}`, ...names, ...files, ...shown.filter((x) => x.path).map((x) => baseName(x.path)), pictures.length && plural(pictures.length, "picture")].filter(Boolean) }));
 }
 function answer(l) {
   const t = { el: h("div", { class: "a md" }), raw: "" };
@@ -551,7 +649,11 @@ function stepDone(p, l, b, old) {
   s.el.classList.toggle("bad", b.error);
   s.mark.replaceChildren(l.code.refused.has(b.id) ? "Not allowed" : b.error ? "Did not work" : icon("check"));
   if (!old && l.code.work) working(p, l, "Thinking…");
-  if (b.text.trim()) s.out.replaceChildren(h("pre", { tabindex: 0 }, b.text));
+  // A picture that Claude looked at, or one it made.
+  const shots = b.error ? [] : kindOf(s.d.file) ? [{ path: s.d.file }] : (b.pictures || []).map((src) => ({ src }));
+  if (shots.length) { s.el.append(h("div", { class: "shots" }, shots.map((x) => preview(x, app.look)))); s.el.open = true; }
+  const text = shots.length ? b.text.replace(/^\(picture\)$/gm, "") : b.text;
+  if (text.trim()) s.out.replaceChildren(h("pre", { tabindex: 0 }, text));
   if (s.name === "AskUserQuestion" && !b.error) s.el.open = true;
   if (!old) { app.scene(p, b.error ? "oops" : "ok"); wrote(p, l, b); }
 }
@@ -623,17 +725,17 @@ function feed(p, l, m, old) {
   }
   if (m.type === "user") {
     if (m.summary) return note(l, "Earlier messages were summarised");
-    const texts = [], names = [];
+    const texts = [], names = [], shown = [];
     let pictures = 0;
     for (const b of m.content) {
       if (b.type === "tool_result") { track(p, l, b, old); stepDone(p, l, b, old); }
       else if (b.type === "text") texts.push(b.text);
       else if (b.type === "file") names.push(b.name);
-      else if (b.type === "image") pictures++;
+      else if (b.type === "image") { if (b.src) shown.push(b.src); else pictures++; }
     }
     if (pictures) names.push(plural(pictures, "picture"));
     // Live, the person's own messages are on the page already; only notes come back.
-    if (old && (texts.length || names.length)) bubble(p, l, texts.join("\n\n"), [], names);
+    if (old && (texts.length || names.length || shown.length)) bubble(p, l, texts.join("\n\n"), shown, names);
     else if (texts.length) { const t = readPrompt(texts.join("\n")); if (t.kind === "note" && !(c.stopped && t.text === "Stopped") && !/^Set model/.test(t.text)) note(l, t.text); }
     return;
   }
@@ -642,7 +744,7 @@ function feed(p, l, m, old) {
     if (m.subtype === "init" && m.session_id !== p.session) { p.session = m.session_id; app.save(); }
     else if (m.subtype === "compact_boundary") note(l, "Earlier messages were summarised");
     else if (m.subtype.startsWith("task_")) onTask(p, l, m);
-    else if (m.subtype === "status" && m.status === "requesting" && (c.halt || app.inTeam(p.id)) && l.status !== "generating") wake(p, l);
+    else if (m.subtype === "status" && m.status === "requesting" && (c.halt || c.followed || app.inTeam(p.id)) && l.status !== "generating") wake(p, l);
     else if (m.subtype === "permission_denied") {
       c.refused.add(m.tool_use_id);
       if (p.mode === "auto") app.log(p, "Auto stopped a step it found risky", "wait");
@@ -654,7 +756,11 @@ function feed(p, l, m, old) {
     }
   } else if (m.type === "control_request") {
     const r = m.request;
-    if (r.subtype === "mcp_message" && r.server_name === SERVER) respond(p, m.request_id, { mcp_response: serve(r.message, (tool, input) => app.teamCall(p.id, tool, input)) });
+    if (r.subtype === "mcp_message" && r.server_name === SERVER) {
+      // If a friend's computer runs the team, the answer takes a moment.
+      const answer = serve(r.message, (tool, input) => app.teamCall(p.id, tool, input)), give = (x) => respond(p, m.request_id, { mcp_response: x });
+      if (answer.then) answer.then(give); else give(answer);
+    }
     // The team's own tools only touch its board. Everything else still asks.
     else if (r.subtype === "can_use_tool" && teamTool(r.tool_name)) respond(p, m.request_id, { behavior: "allow", updatedInput: r.input });
     else if (r.subtype === "can_use_tool") ask(p, l, m);
@@ -725,6 +831,7 @@ function wake(p, l) {
   }
   if (l.status !== "ready" || c.stopped || !c.on) return;
   Object.assign(l, { status: "generating", since: c.helped ? l.since : Date.now() });
+  c.followed = false;
   app.changed();
 }
 /** With helpers, an answer is only complete once all of them are back and Claude has nothing to add. */
@@ -749,7 +856,7 @@ export function onEnded({ id, run, code: exit, error }) {
     c.over = true;
     if (exit === 0) { c.task = "chat"; c.over = false; if (task === "install") app.notify("Claude Code is installed."); }
     recheck(p.acct);
-  } else if (next) { c.stopped = false; next(); }
+  } else if (next) { c.stopped = false; next(); if (c.loaded) soon(p); }
   else if (p.style === "term") c.over = true;
   else if (l.status === "generating") {
     problem(p, l, `Claude Code stopped. ${error || "Send your message again."}`.trim());
@@ -871,9 +978,8 @@ export function answerAsk(p, id, reply) {
   if (!el) return { ok: false, why: "This was answered already." };
   return el._do(reply) === false ? { ok: false, why: "Something is missing in the answer." } : { ok: true };
 }
-/** Pictures that go along with the next message. */
-export const attach = (p, pictures) => { code(p).images.push(...pictures.map((src) => ({ id: uuid(), type: src.slice(5, src.indexOf(";")), src }))); };
-export const detach = (p) => { code(p).images = []; };
+/** Pictures from the phone, in the form of those from the clipboard. */
+export const pictures = (list) => list.map((src) => ({ id: uuid(), type: src.slice(5, src.indexOf(";")), src }));
 export const stopSub = (p, sub) => { const x = code(p)?.helpers.get(sub); if (x) stopHelper(p, x); };
 export const ready = (p) => stage(p) === "ready";
 
@@ -1014,6 +1120,7 @@ function load(p, c) {
   c.loaded = true;
   if (p.kind === "read") post("messages", { id: p.id, home: homeOf(p), chat: p.chat, imported: true });
   else if (p.begun) post("messages", { id: p.id, home: homeOf(p), chat: p.session, imported: false });
+  else setTimeout(() => soon(p));
 }
 export function onMessages({ id, chat, messages, helpers }) {
   const p = app.panel(id), l = app.live.get(id), c = l?.code;
@@ -1032,6 +1139,7 @@ export function onMessages({ id, chat, messages, helpers }) {
   finishTurn(p, l);
   requestAnimationFrame(() => { l.els.msgs.scrollTop = l.els.msgs.scrollHeight; });
   app.changed();
+  soon(p);
 }
 /** Turns a chat from claude.ai into one that goes on here. Claude gets the earlier messages with the first new one. */
 export function carryOn(p) {
@@ -1156,6 +1264,8 @@ export function toggleStyle(p) {
   const l = app.live.get(p.id), c = l.code;
   if (c.next || inTeam(p)) return;
   if (c.task !== "chat") return;
+  // This stops what is going on, and what was to come after it waits for the person.
+  if (busy(p) && p.queue?.length) c.paused = true;
   const go = () => {
     p.style = p.style === "term" ? "app" : "term";
     app.state().style = p.style;
@@ -1183,6 +1293,7 @@ export function focus(p) {
 export function fresh(p, then) {
   if (inTeam(p)) return;
   const l = app.live.get(p.id), c = l.code;
+  if (p.queue?.length) c.paused = true;
   const go = () => {
     Object.assign(p, { kind: "code", session: uuid(), begun: false, title: "", carry: null, folder: p.folder || defaultFolder(), mode: p.mode === BYPASS ? "default" : p.mode || "default", model: p.model || "", effort: p.effort || "", style: p.style || "app" });
     delete p.chat;

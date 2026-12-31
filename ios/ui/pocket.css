@@ -76,6 +76,10 @@ button:active:enabled { opacity: .65; }
 #under .cbox { padding: 10px 8px 6px 12px; border-radius: 22px; } #under .cbox > textarea { height: auto; min-height: 28px; max-height: 34vh; padding: 2px 2px; font-size: 16.5px; line-height: 1.4; }
 #under .foot { gap: 1px; margin-top: 5px; } .foot .drop { font-size: 14px; padding: 8px 7px; } .foot .model { flex: 0 1 auto; } .icon.go { min-width: 38px; min-height: 38px; border-radius: 50%; margin-left: 4px; } .icon.go:hover:enabled { background: var(--clay-deep); } .icon.halt, .icon.halt:hover:enabled { background: #55524b; }
 .tag.pic img { height: 54px; } .tag .icon { min-width: 30px; min-height: 30px; }
+.steps-now, #under .later { margin: 0 2px 7px; padding: 9px 13px; border-radius: 16px; background: var(--box); border: 1px solid var(--line); font-size: 14px; } #under .later { display: block; } .steps-now[hidden], #under .later[hidden] { display: none; }
+.steps-now button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; text-align: left; } .steps-now b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .steps-now small { color: var(--muted); }
+.steps-now i { display: block; height: 3px; margin-top: 8px; border-radius: 2px; background: linear-gradient(var(--clay), var(--clay)) 0 0 / var(--part) 100% no-repeat, var(--line); } .steps-now ul { max-height: 30vh; overflow: auto; }
+#under .later div { display: flex; align-items: center; gap: 6px; } #under .later span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); } #under .soft.wait { padding: 7px 12px; font-size: 14px; }
 #under .strip { border-radius: 18px; padding: 13px 14px; gap: 10px; } #under .strip button { flex: 1 1 auto; }
 
 /* Task board */

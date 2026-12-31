@@ -8,7 +8,9 @@ function teamwork(m) {
   if (from < 0) return null;
   const start = text(m.messages[from].content), since = m.messages.slice(from), heard = JSON.stringify(since), k = since.filter((x) => x.role === "assistant").length;
   const me = start.match(/You are "([^"]+)"/)[1], other = [...start.match(/each in a chat of its own: ([^.]*)/)[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]).find((n) => n !== me), lead = start.includes('as="lead"');
-  const now = text(since.at(-1).content), used = (n) => heard.split(`"name":"mcp__claudesync__${n}"`).length - 1, folder = start.match(/TEAMJOB ([^\s"]+)/)[1];
+  const now = text(since.at(-1).content), used = (n) => heard.split(`"name":"mcp__claudesync__${n}"`).length - 1, given = start.match(/TEAMJOB ([^\s"]+)/)[1];
+  // In a team over two computers, each works in the folder it was started in.
+  const folder = given === "HERE" ? `${text(m.system)}\n${text(m.messages[0].content)}\n${JSON.stringify(m.messages)}`.match(/orking directory: ([^\n"]+?)(?:\\n|\n|")/)[1].replace(/\\\\/g, "\\") : given;
   const use = (name, input, words) => [...(words ? [{ type: "text", text: words }] : []), { type: "tool_use", id: "toolu_" + (lead ? "l" : "m") + Date.now(), name: `mcp__claudesync__${name}`, input }];
   const write = (file, content) => [{ type: "tool_use", id: "toolu_w" + Date.now(), name: "Write", input: { file_path: `${folder}\\${file}`, content } }];
   if (/GOODBYE/.test(now)) return [{ type: "text", text: "Goodbye." }];

@@ -2,7 +2,7 @@
 import { Browser, until, wait } from "./cdp.mjs"; import fs from "node:fs";
 export { until, wait, fs };
 export const [drive, shots, restart] = process.argv.slice(2);
-export const FOLDER = "C:\\work";
+export const FOLDER = process.env.FOLDER || "C:\\work"; // <C: drive>/work, as the app calls it
 export const connect = () => (a = new Browser(+process.env.PORT || 9333));
 export let a; connect();
 let n = 0; const t0 = Date.now();

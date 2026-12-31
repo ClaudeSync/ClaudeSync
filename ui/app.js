@@ -9,6 +9,9 @@ import * as tour from "./tour.js";
 import { onLink } from "./markdown.js";
 import { Team, HOW } from "./team.js";
 import { Crew } from "./crew.js";
+import { Pair } from "./pair.js";
+import { large } from "./media.js";
+import { BYPASS, modeName } from "./modes.js";
 import * as stickies from "./board.js";
 import { gather } from "./stickies.js";
 import * as usage from "./usage.js";
@@ -22,7 +25,7 @@ const HOME = "https://claude.ai/new";
 let S = {
   v: 1, me: { name: "", color: COLORS[0] }, friend: null, accounts: [], panels: [],
   wins: [], win: "", mode: "single", picked: [], broadcast: { text: "", fresh: false }, side: true, shared: false,
-  style: "app", folders: [], board: false, boardBig: false, stickies: [], team: { goal: "", how: "live", rounds: 2, size: 15, ids: [] }, shop: null,
+  style: "app", folders: [], board: false, boardBig: false, stickies: [], team: { goal: "", how: "live", rounds: 2, size: 15, ids: [], friend: false }, shop: null,
 };
 /** Things that are only true while the app runs: panel id -> { status, since, waiting, busy, els } */
 const live = new Map();
@@ -135,7 +138,7 @@ function startPanel(p) {
   post("open", { id: p.id, account: p.acct, url: p.url || HOME });
 }
 function closePanel(id) {
-  if (crew.has(id)) endCrew("The team stopped, because one of its chats was closed.", true);
+  if (mate().has(id)) endCrew("The team stopped, because one of its chats was closed.", true, "closed");
   if (team.run?.ids.includes(id)) team.end("The team stopped, because one of its chats was closed.", true);
   S.stickies.filter((n) => n.for === id).forEach((n) => Object.assign(n, { for: null, queued: false }, n.state === "do" && { state: "plan", hint: "Left open" }));
   post("close", { id });
@@ -232,7 +235,11 @@ function prepare(p, text, { fresh = false, focus = false } = {}) {
   if (!text || !l || p.kind === "read") return false;
   if (isCode(p)) {
     if (fresh && p.begun && p.style !== "term") chat.fresh(p, () => chat.say(p, text));
-    else if (!chat.say(p, text)) { if (l.status === "generating") notify(`${account(p.acct).label} is still answering.`, true); return false; }
+    else if (!chat.say(p, text)) {
+      if (l.status !== "generating" || !chat.usable(p)) { if (l.status === "generating") notify(`${account(p.acct).label} is still answering.`, true); return false; }
+      chat.later(p, text, { files: [], images: [] });
+      notify(`${nameOf(p)} is still at work and gets this when it is done.`);
+    }
     if (p.draft.trim() === text) p.draft = "";
     refill();
     return true;
@@ -395,6 +402,7 @@ const on = {
   },
   problem({ message }) { notify(message, true); },
   room(e) {
+    pair.reset();
     room = e.room;
     status = null;
     peer = null;
@@ -407,6 +415,7 @@ const on = {
     const was = connected();
     status = e.status;
     if (!connected()) peer = null;
+    pair.link(connected());
     if (was !== connected()) lastPresence = "";
     if (was && !connected() && room) notify(`${friendName()} went offline.`);
     render();
@@ -417,7 +426,8 @@ const on = {
     drawShared();
   },
   peer({ msg }) {
-    if (msg.t === "presence") {
+    if (msg.t === "team") pair.hear(msg);
+    else if (msg.t === "presence") {
       if (!peer) notify(`${msg.name} is online.`);
       peer = msg;
       S.friend = { name: msg.name, color: msg.color };
@@ -475,27 +485,63 @@ const team = new Team({
   hand: scene.hand,
 });
 /** The live team: all at once, with a board and messages between them. */
+const inPanel = { tell: (id, text, mine) => { const p = panel(id); return !!p && chat.tell(p, text, mine); }, busy: (id) => chat.busy(panel(id)), doing: (id) => chat.doing(panel(id)) };
+const halt = (ids) => ids.map(panel).filter((p) => p && chat.busy(p)).forEach(chat.stop);
+/** In the workshop, a friend's Claude is the one that stands for its account. */
+const actorOf = (id) => { const acct = id && !panel(id) && mate().member(id)?.acct; return acct ? `friend-${acct}` : id; };
+const walk = (from, to, words) => scene.tell(actorOf(from), actorOf(to), words);
+const teamOver = (message, bad) => { notify(message, bad); attention(message); render(); };
 const crew = new Crew({
-  tell: (id, text, mine) => { const p = panel(id); return !!p && chat.tell(p, text, mine); },
-  busy: (id) => chat.busy(panel(id)),
-  doing: (id) => chat.doing(panel(id)),
-  show: () => render(),
-  over(message, bad) { notify(message, bad); attention(message); render(); },
-  hand: scene.tell,
+  tell: (id, text, mine, what) => (pair.far(id) ? pair.send(id, what) : inPanel.tell(id, text, mine)),
+  busy: (id) => (pair.far(id) ? pair.atWork(id) : inPanel.busy(id)),
+  doing: (id) => (pair.far(id) ? pair.seen(id) : inPanel.doing(id)),
+  show: () => { pair.share(); render(); },
+  over(message, bad, why) { pair.ended(message, bad, why); teamOver(message, bad); },
+  hand: walk,
 });
-const atWork = () => !!(team.run || crew.run);
+/** The team with the Claudes of the friend: brings theirs into the one here, or some of these into theirs. */
+const pair = new Pair({
+  ...inPanel, crew, halt, show: () => render(), over: teamOver, hand: walk,
+  post: (id, body) => post("team", { id, body }),
+  me: () => S.me.name || "Friend", friend: friendName,
+  free: () => ready && !atWork(),
+  ready(ids) {
+    const p = ids.map(panel).find((x) => !x || !chat.usable(x) || chat.busy(x) || x.mode === BYPASS);
+    return p === undefined && ids.every(panel) ? "" : "The team did not start: one of your chats was closed, is at work or is in Bypass.";
+  },
+  invited() {
+    const { asked } = pair;
+    if (asked) {
+      const text = `${friendName()} invites your Claudes to a team.`;
+      notify(text); attention(text);
+      // What the person is doing in another dialog comes first. The invitation stays next to the friend's name.
+      if (!modal) openModal({ kind: "join" });
+    } else if (modal?.kind === "join") closeModal();
+    if (asked) render();
+  },
+  told(message, bad) { notify(message, bad); attention(message); render(); },
+  began() { if (roomForBoard()) showBoard(true); },
+});
+/** The live team that is at work, or that was last: the one here, or the friend's with some of these Claudes in it. */
+const mate = () => (pair.run || (pair.old && !crew.run && pair.old.since > (crew.old?.since || 0)) ? pair : crew);
+const sharedTeam = () => !!(pair.run || crew.run?.shared);
+const atWork = () => !!(team.run || crew.run || pair.run);
+const canPair = () => connected() && !!peer?.teams;
 /** Ends the live team and stops everyone in it. */
-function endCrew(message, bad = false) {
-  const members = crew.run?.members || [];
-  crew.end(message, bad);
-  members.map((m) => panel(m.id)).filter((p) => p && chat.busy(p)).forEach(chat.stop);
+function endCrew(message, bad = false, why = "stop") {
+  const members = mate().run?.members || [];
+  mate().end(message, bad, why);
+  halt(members.map((m) => m.id));
 }
 /** The taskbar button blinks, or, while the window is closed, Windows shows the text. */
 const attention = (text) => { if (closed || !document.hasFocus()) post("attention", { text }); };
 chat.connect({
   state: () => S, live, account, panel, changed, save, notify, refill, attention, log,
-  redraw: (p) => { const l = live.get(p.id); if (l?.els) drawPanel(p, l); boardSoon(); phone.soon(); },
-  sent(p, text) { countSent(account(p.acct)); if (!text.startsWith("<team_")) { remember(account(p.acct), text); noteSent(p, text); } },
+  redraw: (p) => { const l = live.get(p.id); if (l?.els) drawPanel(p, l); boardSoon(); phone.soon(); if (pair.run) pair.report(); else if (pair.host) pair.share(); },
+  // With `more` it was added to work that goes on already.
+  sent(p, text, more) { countSent(account(p.acct)); if (text && !text.startsWith("<team_")) { remember(account(p.acct), text); if (!more) noteSent(p, text); } },
+  look: (shown) => openModal({ kind: "media", shown }),
+  teamTasks(id) { const { run } = mate(); return run && mate().has(id) ? run.tasks.map((t) => ({ title: t.title, state: t.state, who: run.members.find((m) => m.id === (t.by || t.for))?.name || "" })) : []; },
   scene: (p, what, text) => scene.act(p.id, what, text),
   said: (p) => phone.said(p.id),
   bypass: (p) => openModal({ kind: "bypass", id: p.id }),
@@ -506,19 +552,22 @@ chat.connect({
   pass: (p, text) => openModal({ kind: "pass", from: p.id, text }),
   turn(p, result) {
     // Whoever stops one of them wants the team to stop.
-    if (crew.has(p.id) && result.stopped) endCrew("The team was stopped.");
+    if (mate().has(p.id) && result.stopped) endCrew("The team was stopped.");
     noteTurn(p, result);
     setTimeout(() => askUsage(account(p.acct), 45), 1500);
     team.finished(p.id, result);
-    crew.finished(p.id, result);
-    if (!atWork()) attention(result.limit ? `${account(p.acct).label} has reached its usage limit.` : `${account(p.acct).label} is done.`);
+    if (mate().run) mate().finished(p.id, result);
+    chat.held(p, !result.ok);
+    if (result.ok && p.queue?.length) setTimeout(() => { if (panel(p.id)) chat.goOn(p); }, 700);
+    else if (!atWork()) attention(result.limit ? `${account(p.acct).label} has reached its usage limit.` : `${account(p.acct).label} is done.`);
     refreshChats();
   },
-  inTeam: (id) => crew.has(id),
-  word: (p, text) => crew.person(text, p.id),
-  teamCall: (id, tool, input) => crew.call(id, tool, input),
-  noTeam: (p) => endCrew(`The team stopped: Claude Code of ${account(p.acct).label} is too old for this. Update it, or let them take turns.`, true),
-  wrote: (p, file) => crew.wrote(p.id, file),
+  inTeam: (id) => mate().has(id),
+  shared: (id) => sharedTeam() && mate().has(id),
+  word: (p, text) => mate().person(text, p.id),
+  teamCall: (id, tool, input) => mate().call(id, tool, input),
+  noTeam: (p) => endCrew(`The team stopped: Claude Code of ${account(p.acct).label} is too old for this. Update it, or let them take turns.`, true, "old"),
+  wrote: (p, file) => mate().wrote(p.id, file),
   limit(p, info) {
     const a = account(p.acct), before = usageOf(a), now = usage.told(before, info);
     if (!now || now === before) return;
@@ -529,14 +578,14 @@ chat.connect({
   usage: usageButton,
   usageSign,
   planDone: (p, items) => { jobs = [...jobs, ...items.map((t) => ({ key: `${p.id}:${t.title}`, chat: p.id, title: t.title, state: "done" }))].slice(-80); },
-  colorOf: (name) => (crew.run || crew.old)?.members.find((m) => m.name === name)?.color || S.accounts.find((a) => name.startsWith(a.label))?.color || COLORS[0],
+  colorOf: (name) => (mate().run || mate().old)?.members.find((m) => m.name === name)?.color || S.accounts.find((a) => name.startsWith(a.label))?.color || COLORS[0],
 });
 onLink((url) => post("external", { url }));
 tour.connect({ state: () => S, changed: () => { render(); }, end() { changed(); if (active) show(active); } });
 
 function startTeam() {
-  const t = S.team, members = t.ids.map(panel).filter((p) => p && chat.usable(p));
-  if (members.length < 2 || !t.goal.trim()) return;
+  const t = S.team, members = t.ids.map(panel).filter((p) => p && chat.usable(p)), both = withFriend();
+  if (members.length + both < 2 || !members.length || !t.goal.trim() || pair.host) return;
   // New chats join in the first one's folder.
   members.slice(1).filter((p) => !p.begun).forEach((p) => { p.folder = members[0].folder; });
   S.shop ??= true;
@@ -544,6 +593,13 @@ function startTeam() {
   if (t.how === "live") {
     const late = members.find((p) => chat.busy(p));
     if (late) return notify(`${nameOf(late)} is still at work. Wait for it or stop it, then start the team.`, true);
+    if (both) {
+      const free = members.find((p) => p.mode === BYPASS), secret = members.find((p) => account(p.acct).private);
+      if (free) return notify(`${nameOf(free)} is in Bypass and would do whatever is written to it. Choose another mode for it first.`, true);
+      if (secret) return notify(`${nameOf(secret)} is hidden from your friend, so it cannot be in a team with them.`, true);
+      if (t.goal.length > 20000) return notify("That task is too long to send to your friend. Put it into a file, and say here where it is.", true);
+      return pair.invite({ goal: t.goal.trim(), turns: +t.size, together, members: names.map((m) => ({ ...m, shown: panel(m.id).acct })) });
+    }
     // In a small window the board would cover the chats.
     if (roomForBoard()) showBoard(true);
     return crew.start({ goal: t.goal.trim(), turns: +t.size, together, members: names });
@@ -552,15 +608,15 @@ function startTeam() {
 }
 function sayToAll() {
   const text = toTeam.trim();
-  if (!text || !crew.run) return;
+  if (!text || !mate().run) return;
   toTeam = "";
-  crew.person(text);
+  mate().person(text);
   const box = $("to-team");
   if (box) box.value = "";
   render();
 }
 function stopTeam() {
-  if (crew.run) return endCrew("The team was stopped.");
+  if (mate().run) return endCrew("The team was stopped.");
   const p = panel(team.now);
   team.end("The team was stopped.");
   if (p && live.get(p.id).status === "generating") chat.stop(p);
@@ -601,16 +657,19 @@ function boardSoon() { if (S.board) boardTimer ||= setTimeout(() => { boardTimer
 const chatsForNotes = () => S.panels.filter((p) => p.kind !== "read" && p.style !== "term");
 function onBoard(hidden = hiddenNotes) {
   const chats = S.panels.filter((p) => p.kind !== "read").map((p) => ({ id: p.id, name: nameOf(p), color: account(p.acct).color, busy: chat.busy(p), waits: isCode(p) && !!live.get(p.id)?.waiting, step: chat.doing(p).step || "", plan: isCode(p) ? chat.todoOf(p) : [] }));
-  return gather({ chats, run: crew.run || crew.old, live: !!crew.run, own: S.stickies, jobs, hidden });
+  const { run, old } = mate();
+  // The friend's Claudes have notes as well, while the team is at work.
+  for (const m of run?.members || []) if (m.far) { const d = mate() === crew ? pair.seen(m.id) : m.last; chats.push({ id: m.id, name: m.name, color: m.color, busy: mate() === crew ? crew.busy(m.id) : !!d?.busy, waits: d?.state === "waits" || !!d?.waits, step: d?.step || "", plan: [] }); }
+  return gather({ chats, run: run || old, live: !!run, own: S.stickies, jobs, hidden });
 }
 function drawTaskBoard() {
-  const el = $("board"), only = boardOnly(), run = crew.run || crew.old;
+  const el = $("board"), only = boardOnly(), { run: now, old } = mate();
   $("board-toggle").classList.toggle("on", S.board);
   el.hidden = !S.board;
   el.classList.toggle("full", only);
   $("grid").hidden = only;
   if (!S.board) return stickies.shut();
-  stickies.drawBoard(el, { notes: onBoard(), run, big: only, state: crew.run ? crew.words() : crew.old?.over || "", bad: !crew.run && !!crew.old?.bad }, {
+  stickies.drawBoard(el, { notes: onBoard(), run: now || old, big: only, state: now ? mate().words() : old?.over || "", bad: !now && !!old?.bad }, {
     add() { const id = newId(); S.stickies.unshift({ id, text: "", state: "plan", for: null }); stickies.write(`n${id}`); changed(); },
     edit(id, text) {
       const n = S.stickies.find((x) => x.id === id);
@@ -647,20 +706,21 @@ function giveMenu(note, at) {
   const list = chatsForNotes();
   if (!list.length) return openModal({ kind: "new" });
   menu.open(at, [
-    { title: "Who should do it?", items: [crew.run && { value: "team", label: "The whole team", hint: "Whoever is free takes it" },
-      ...list.map((p) => ({ value: p.id, label: nameOf(p), hint: !isCode(p) ? "On claude.ai: you press Enter there" : chat.busy(p) && !crew.has(p.id) ? "At work, does it next" : titleOf(p) }))],
+    { title: "Who should do it?", items: [mate().run && { value: "team", label: "The whole team", hint: "Whoever is free takes it" },
+      ...list.map((p) => ({ value: p.id, label: nameOf(p), hint: !isCode(p) ? "On claude.ai: you press Enter there" : chat.busy(p) && !mate().has(p.id) ? "At work, does it next" : titleOf(p) }))],
       pick: (id) => (id === "team" ? noteToTeam(mine(note)) : startNote(mine(note), panel(id))) },
     { items: [{ value: "done", label: "It is done already", icon: "check", act: true }], pick: () => { Object.assign(mine(note), { state: "done", queued: false, hint: "" }); changed(); } }], "Give this note to");
 }
 function noteToTeam(n, to = null) {
+  if (mate().full) return notify("The team's board is full.", true);
   S.stickies = S.stickies.filter((x) => x !== n);
-  crew.note(n.text, to, `n${n.id}`);
+  mate().note(n.text, to, `n${n.id}`);
   changed();
 }
 /** Hands a note to a Claude. If that one is at work, it does the note next. */
 function startNote(n, p) {
   if (!n?.text || !p) return;
-  if (crew.has(p.id)) return noteToTeam(n, p.id);
+  if (mate().has(p.id)) return noteToTeam(n, p.id);
   const before = { ...n };
   Object.assign(n, { state: "plan", for: p.id, queued: false, hint: "" });
   if (isCode(p) && !chat.usable(p)) notify(`${nameOf(p)}: finish setting it up, or switch it to the app style first.`, true);
@@ -688,14 +748,14 @@ function dropNote(note, { col, chat: id }, at) {
 }
 /** A prompt was sent: it shows on the board while the Claude is at work, unless it came from a note there. */
 function noteSent(p, text) {
-  if (p.style === "term" || crew.has(p.id) || S.stickies.some((n) => n.state === "do" && n.for === p.id)) return;
+  if (p.style === "term" || mate().has(p.id) || S.stickies.some((n) => n.state === "do" && n.for === p.id)) return;
   jobs = [...jobs.filter((j) => j.chat !== p.id || j.state === "done"), { key: `j${newId()}`, chat: p.id, title: text.trim().split("\n")[0].slice(0, 140) || "Look at the files", state: "do" }].slice(-80);
 }
 function noteTurn(p, { ok, limited }) {
   S.stickies.filter((n) => n.state === "do" && n.for === p.id).forEach((n) => Object.assign(n, ok ? { state: "done", hint: "" } : { state: "plan", hint: limited ? "Stopped at the usage limit" : "Was stopped" }));
   jobs = jobs.filter((j) => ok || j.chat !== p.id || j.state === "done").map((j) => (j.chat === p.id ? { ...j, state: "done" } : j));
-  const next = ok && !crew.has(p.id) && S.stickies.find((n) => n.queued && n.for === p.id);
-  if (next) setTimeout(() => { if (next.queued && panel(p.id) && !chat.busy(p) && !crew.has(p.id)) startNote(next, p); }, 500);
+  const next = ok && !mate().has(p.id) && !p.queue?.length && S.stickies.find((n) => n.queued && n.for === p.id);
+  if (next) setTimeout(() => { if (next.queued && panel(p.id) && !chat.busy(p) && !mate().has(p.id)) startNote(next, p); }, 500);
 }
 
 // ---------------------------------------------------------------- Usage limits
@@ -772,17 +832,17 @@ function forPhone() {
     chats: S.panels.map((p) => {
       const l = live.get(p.id), mood = moodOf(p);
       return { id: p.id, acct: p.acct, kind: p.kind || "web", name: nameOf(p), title: titleOf(p), mood, words: mood === "generating" && l.status === "generating" ? "" : words(p), since: l?.status === "generating" ? l.since : 0,
-        step: isCode(p) && mood === "generating" ? chat.doing(p).step || "" : "", helping: l?.helping || 0, team: crew.has(p.id), begun: !!p.begun, folder: p.folder || "",
-        ...(isCode(p) ? { mode: p.mode, model: p.model, effort: p.effort || "", term: p.style === "term", ready: chat.ready(p) } : p.kind ? { url: `https://claude.ai/chat/${p.chat}` } : { url: chatId(p.url) ? p.url : "" }) };
+        step: isCode(p) && mood === "generating" ? chat.doing(p).step || "" : "", helping: l?.helping || 0, team: mate().has(p.id), begun: !!p.begun, folder: p.folder || "",
+        ...(isCode(p) ? { plan: chat.todoOf(p).slice(0, 40).map((t) => [t.state, t.title]), queue: (p.queue || []).slice(0, 20).map((q) => ({ id: q.id, text: phone.cut(q.text, 300) || "Picture" })), mode: p.mode, model: p.model, effort: p.effort || "", term: p.style === "term", ready: chat.ready(p) } : p.kind ? { url: `https://claude.ai/chat/${p.chat}` } : { url: chatId(p.url) ? p.url : "" }) };
     }),
-    cast: cast(), team: crew.run ? { goal: crew.run.goal, words: crew.words() } : team.run ? { goal: "", words: team.words(), turns: true } : null,
+    cast: cast(), team: mate().run ? { goal: mate().run.goal, words: mate().words() } : team.run ? { goal: "", words: team.words(), turns: true } : null,
     friend: room ? { name: friendName(), color: peer?.color || S.friend?.color || "", on: connected() && !!peer, away: !!peer?.away, accounts: (peer?.accounts || []).map((a) => ({ label: a.label, color: a.color, mood: a.status })) } : null,
   };
 }
 function boardForPhone() {
-  const run = crew.run || crew.old, who = (id) => run.members.find((m) => m.id === id);
-  return { notes: onBoard(), over: crew.run ? "" : crew.old?.over || "", bad: !crew.run && !!crew.old?.bad,
-    talk: (run?.talk || []).slice(-40).map((t) => ({ from: t.from ? who(t.from)?.name : "", color: t.from ? who(t.from)?.color : "", to: t.to ? who(t.to)?.name : "", text: phone.cut(t.text, 4000), at: t.at })) };
+  const { run: now, old } = mate(), run = now || old, who = (id) => run.members.find((m) => m.id === id);
+  return { notes: onBoard(), over: now ? "" : old?.over || "", bad: !now && !!old?.bad,
+    talk: (run?.talk || []).slice(-40).map((t) => ({ from: t.from ? who(t.from)?.name : t.by || "", color: t.from ? who(t.from)?.color : "", to: t.to ? who(t.to)?.name : "", text: phone.cut(t.text, 4000), at: t.at })) };
 }
 const GONE = { ok: false, why: "This chat was closed on your computer." };
 /** Runs `f` with the chat, if it is there and not in the terminal style. */
@@ -790,16 +850,17 @@ const inChat = (id, f) => { const p = panel(id); return !p ? GONE : isCode(p) &&
 phone.connect({
   post, state: forPhone, board: boardForPhone, past: () => allChats().slice(0, 600).map((c) => ({ id: c.id, acct: c.acct, kind: c.kind, title: c.title, at: c.at, folder: c.folder || "", open: panelOf(c)?.id || "" })),
   page: (id, sub) => { const p = panel(id); return p ? chat.pageOf(p, sub) : null; },
-  say: (id, text, pics) => inChat(id, (p) => {
+  say: (id, text, pics, wait) => inChat(id, (p) => {
     if (!isCode(p)) return { ok: false, why: "This chat can only be read here." };
     if (!chat.ready(p)) return { ok: false, why: "Finish signing this account in at your computer first." };
     if (!text.trim() && !pics.length) return { ok: false, why: "The message is empty." };
-    if (crew.has(p.id) && text.trim()) return crew.person(text.trim(), p.id) ? {} : { ok: false, why: "The team could not be reached." };
-    if (chat.busy(p) && live.get(p.id).status === "generating") return { ok: false, why: "Claude is still answering. Wait for it or stop it." };
-    chat.attach(p, pics);
-    if (!chat.say(p, text.trim())) { chat.detach(p); return { ok: false, why: "Your message could not be sent. Try again in a moment." }; }
+    if (mate().has(p.id) && text.trim()) return mate().person(text.trim(), p.id) ? {} : { ok: false, why: "The team could not be reached." };
+    // What is in the message box at the computer stays there.
+    const parts = { files: [], images: chat.pictures(pics) }, at = live.get(p.id).status === "generating";
+    if (!(at ? (wait ? chat.later : chat.followUp) : chat.say)(p, text.trim(), parts)) return { ok: false, why: "Your message could not be sent. Try again in a moment." };
     changed();
   }),
+  queue: (id, item, what) => inChat(id, (p) => (what === "send" ? chat.sendQueued(p, item) : chat.dropQueued(p, item)) ? {} : { ok: false, why: "That message could not be sent, or it is gone already." }),
   stop: (id, sub) => inChat(id, (p) => { if (isCode(p)) { if (sub) chat.stopSub(p, sub); else chat.stop(p); } }),
   answer: (id, ask, reply) => inChat(id, (p) => chat.answerAsk(p, ask, reply)),
   set: (id, what, value) => (what === "app" && panel(id)?.style === "term" ? chat.toggleStyle(panel(id)) || {} : inChat(id, (p) => {
@@ -831,7 +892,7 @@ phone.connect({
     const note = Object.values(onBoard()).flat().find((n) => n.key === key);
     if (!note) return { ok: false, why: "That note is not on the board any more." };
     if (what === "give" && note.busy) return { ok: false, why: `${note.who.name} is at work on it already.` };
-    if (what === "give" && to === "team") { if (!crew.run) return { ok: false, why: "The team is not at work any more." }; noteToTeam(mine(note)); }
+    if (what === "give" && to === "team") { if (!mate().run) return { ok: false, why: "The team is not at work any more." }; noteToTeam(mine(note)); }
     else if (what === "give") return inChat(to, (p) => { if (!isCode(p)) return { ok: false, why: "On claude.ai you press Enter yourself, so give this note out at your computer." }; startNote(mine(note), p); });
     else if (what === "done" && !note.busy) { Object.assign(mine(note), { state: "done", queued: false, hint: "" }); changed(); }
     else if (what === "plan" && !note.busy) { Object.assign(mine(note), { state: "plan", queued: false, hint: "", for: null }); changed(); }
@@ -843,7 +904,7 @@ phone.connect({
   team({ text, stop }) {
     if (!atWork()) return { ok: false, why: "The team is not at work any more." };
     if (stop) stopTeam();
-    else if (crew.run && String(text || "").trim()) crew.person(String(text).trim());
+    else if (mate().run && String(text || "").trim()) mate().person(String(text).trim());
     else return { ok: false };
     render();
   },
@@ -859,7 +920,7 @@ function sharePresence() {
     const shown = S.accounts.filter((a) => !a.private);
     const focus = shown.find((a) => a.id === panel(active)?.acct);
     const presence = {
-      name: S.me.name || "Friend", color: S.me.color, away, editing, focus: focus?.id || null,
+      name: S.me.name || "Friend", color: S.me.color, away, editing, focus: focus?.id || null, teams: true,
       accounts: shown.map((a) => ({ id: a.id, label: a.label, color: a.color, status: accountMood(a) })),
     };
     const now = JSON.stringify(presence);
@@ -947,7 +1008,7 @@ function drawSide() {
   ]) : h("p", { class: "empty" }, "Add an account to open your first chat."));
 
   const link = !room ? "none" : status?.state || "starting";
-  draw($("friend"), [link, status, peer, S.friend], () => {
+  draw($("friend"), [link, status, peer, S.friend, pair.asked?.key], () => {
     if (link === "none") return [h("p", { class: "empty" }, "See each other's activity and swap prompts, live."), h("button", { class: "soft", onclick: () => openModal({ kind: "room" }) }, "Invite or join")];
     const sub = {
       starting: "Connecting…", waiting: status?.online ? "Waiting for them to come online" : "Trying to reach the network…",
@@ -957,6 +1018,7 @@ function drawSide() {
     const who = peer || S.friend;
     return [
       row({ mark: face(who?.name, who?.color || "#8f8c83"), name: who?.name || "Friend", sub, onclick: () => openModal({ kind: "room" }), title: "Connection and invite code" }),
+      pair.asked && h("div", { class: "invited" }, h("p", {}, `${friendName()} invites your Claudes to a team.`), h("button", { class: "primary", onclick: () => openModal({ kind: "join" }) }, "Look at it")),
       ...(peer?.accounts || []).map((a) => row({
         mark: critter(a.color, a.status, 28), name: a.label, sub: (MOODS[a.status] || "Ready") + (peer.focus === a.id ? ", in use now" : ""),
         title: `Send a draft to ${peer.name} for ${a.label}`, onclick: () => openModal({ kind: "draft", account: a.id, text: "" }),
@@ -1200,12 +1262,12 @@ const HINTS = {
   single: "Type in any chat, or write a draft in its activity panel.",
   broadcast: "One prompt for several chats. On claude.ai you press Enter in each one.",
   multi: "A different prompt for each chat, prepared together.",
-  team: "Your Claudes on this computer work on one task together.",
+  team: "Your Claudes work on one task together, and your friend's can join in.",
 };
 function drawBar() {
   seg($("modes"), [["single", "Individual"], ["broadcast", "Broadcast"], ["multi", "Multi-prompt"], ["team", "Team"]], S.mode, (v) => { S.mode = v; changed(); });
   const waiting = S.panels.filter((p) => !p.kind && live.get(p.id)?.waiting).length, asking = S.panels.filter((p) => p.kind && live.get(p.id)?.waiting);
-  $("hint").textContent = asking.length ? `${asking.map(nameOf).join(" and ")} ${asking.length > 1 ? "need" : "needs"} your OK. Ctrl+Tab jumps there.` : team.run ? team.words() : crew.run ? crew.words() : waiting ? `${plural(waiting, "prompt")} ready. Press Enter in the chat to send; Ctrl+Tab jumps to the next one.` : HINTS[S.mode];
+  $("hint").textContent = asking.length ? `${asking.map(nameOf).join(" and ")} ${asking.length > 1 ? "need" : "needs"} your OK. Ctrl+Tab jumps there.` : team.run ? team.words() : mate().run ? mate().words() : pair.host ? `Waiting for ${friendName()} to answer` : waiting ? `${plural(waiting, "prompt")} ready. Press Enter in the chat to send; Ctrl+Tab jumps to the next one.` : HINTS[S.mode];
 
   S.picked = S.picked.filter(panel);
   if (S.mode === "team") return drawTeam();
@@ -1234,24 +1296,31 @@ function drawBar() {
   });
   drawGo();
 }
+/** Whether the friend's Claudes are to be in the next team. */
+const withFriend = () => S.team.how === "live" && !!S.team.friend && canPair();
 function drawTeam() {
   // A team that is at work can be seen, and stopped, from every window.
   const t = S.team, can = (atWork() ? S.panels : here()).filter(isCode);
   t.ids = t.ids.filter((id) => can.some((p) => p.id === id));
   const chips = can.map((p) => [p.id, nameOf(p), account(p.acct).color, t.ids.indexOf(p.id), chat.usable(p)]);
-  draw($("composer"), ["team", chips, t.how, t.rounds, t.size, atWork(), !!crew.run], () => {
-    if (crew.run) return h("div", { class: "cbox" },
-      h("p", { class: "goal", title: crew.run.goal }, crew.run.goal),
+  const pal = connected() && peer ? [friendName(), peer.color, !!peer.teams, withFriend()] : null, run = mate().run;
+  draw($("composer"), ["team", chips, t.how, t.rounds, t.size, atWork(), run?.goal, pal, pair.host?.key], () => {
+    if (run) return h("div", { class: "cbox" },
+      h("p", { class: "goal", title: run.goal }, run.goal),
       h("textarea", { id: "to-team", placeholder: "Tell the whole team something, also while they work", "aria-label": "Message to the whole team", value: toTeam, oninput: (ev) => { toTeam = ev.target.value; $("send-team").disabled = !toTeam.trim(); },
         onkeydown: (ev) => { if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); sayToAll(); } } }),
       h("div", { class: "cfoot" }, h("span", { class: "grow" }), h("button", { class: "danger", onclick: stopTeam }, "Stop the team"), h("button", { class: "primary", id: "send-team", disabled: !toTeam.trim(), onclick: sayToAll }, "Send to everyone")));
-    if (can.length < 2) return h("div", { class: "cbox teambox" }, h("p", { class: "muted" }, can.length ? "One more Claude on this computer, and they can work together." : "A team needs at least two chats with Claude on this computer, from one account or from several."),
+    if (pair.host) return h("div", { class: "cbox teambox" }, h("p", { class: "muted" }, `Waiting for ${friendName()} to say yes and to pick who joins. The team starts by itself then.`), h("button", { class: "soft", onclick: () => pair.takeBack() }, "Take it back"));
+    if (can.length < (pal?.[2] ? 1 : 2)) return h("div", { class: "cbox teambox" }, h("p", { class: "muted" }, can.length ? "One more Claude on this computer, and they can work together." : "A team needs at least two chats with Claude on this computer, from one account or from several."),
       h("button", { class: "primary", onclick: () => openModal({ kind: "new" }) }, "Open a chat"));
     return h("div", { class: "cbox" },
       h("textarea", { id: "goal", placeholder: "What should they work on together?", "aria-label": "Task for the team", value: t.goal, readOnly: !!team.run, oninput: (ev) => { t.goal = ev.target.value; drawGoal(); save(); },
         onkeydown: (ev) => { if (ev.key === "Enter" && ev.ctrlKey) { ev.preventDefault(); if (!team.run) startTeam(); } } }),
       h("div", { class: "cfoot" }, h("div", { class: "chips" }, chips.map(([id, name, color, at, ok]) => h("button", { class: "chip", color, "aria-pressed": String(at >= 0), disabled: !ok || !!team.run, title: ok ? (t.how === "live" ? "The first one you pick leads the team" : "Click in the order they should work") : "Finish setting it up, or switch it to the app style",
-        onclick: () => { t.ids = at >= 0 ? t.ids.filter((x) => x !== id) : [...t.ids, id]; changed(); } }, h("span", {}, at >= 0 ? `${at + 1}. ${name}` : name)))),
+        onclick: () => { t.ids = at >= 0 ? t.ids.filter((x) => x !== id) : [...t.ids, id]; changed(); } }, h("span", {}, at >= 0 ? `${at + 1}. ${name}` : name))),
+        pal && !team.run && h("button", { class: "chip", color: pal[1], id: "with-friend", "aria-pressed": String(pal[3]), disabled: !pal[2] || t.how !== "live",
+          title: !pal[2] ? `${pal[0]} needs the newest ClaudeSync for this` : t.how !== "live" ? "Only when they all work at the same time" : `${pal[0]} is asked first, and picks who joins`,
+          onclick: () => { t.friend = !t.friend; changed(); } }, h("span", {}, `${pal[0]}'s Claudes`))),
         !team.run && select("How they work", HOW, t.how, (v) => { t.how = v; changed(); }),
         !team.run && t.how === "live" && select("How big the task is", [[5, "Small task"], [15, "Normal task"], [40, "Big task"]], t.size, (v) => { t.size = +v; changed(); }),
         !team.run && t.how !== "live" && select("Rounds", [1, 2, 3, 4, 5].map((n) => [n, plural(n, "round")]), t.rounds, (v) => { t.rounds = +v; changed(); }),
@@ -1261,7 +1330,8 @@ function drawTeam() {
 }
 function drawGoal() {
   const go = $("start-team");
-  if (go) { go.disabled = S.team.ids.length < 2 || !S.team.goal.trim(); go.textContent = S.team.ids.length < 2 ? "Pick two or more" : S.team.goal.trim() ? "Start the team" : "Write a task"; }
+  const both = withFriend(), few = S.team.ids.length < (both ? 1 : 2);
+  if (go) { go.disabled = few || !S.team.goal.trim(); go.textContent = few ? (both ? "Pick one of yours" : "Pick two or more") : !S.team.goal.trim() ? "Write a task" : both ? `Invite ${friendName()}` : "Start the team"; }
 }
 function targets() {
   return here().filter((p) => S.picked.includes(p.id) && (S.mode === "broadcast" ? S.broadcast.text : p.draft).trim());
@@ -1390,6 +1460,8 @@ function layout(force) {
   framed = true;
   requestAnimationFrame(() => {
     framed = false;
+    // Before the program has said what is open.
+    if (!win()) return;
     const grid = $("grid"), W = grid.clientWidth, H = grid.clientHeight;
     const ids = boardOnly() ? [] : big ? [big] : here().map((p) => p.id);
     const rows = rowsFor(ids.length, win().cols, W), key = rows.join("-");
@@ -1678,6 +1750,44 @@ const dialogs = {
       h("p", {}, "A phone you add can see your chats and use Claude here, just like you at this computer. Your sign-ins stay on this computer. Lost your phone? Remove it here."),
       h("div", { class: "foot" }, cancel("Close"))];
   },
+  /** A picture or video, large. */
+  media() {
+    const { shown } = modal;
+    return [large(shown), h("div", { class: "foot" }, h("span", { class: "grow name" }, shown.name), shown.path && h("button", { type: "button", class: "soft", onclick: () => post("reveal", { path: shown.path }) }, "Show in folder"), cancel("Close"))];
+  },
+  /** The friend wants some of these Claudes in a team. Nothing happens before the person says yes here. */
+  join() {
+    const { asked } = pair, name = friendName();
+    if (!asked) return [h("p", {}, "The invitation is not open any more."), h("div", { class: "foot" }, cancel("Close"))];
+    const all = S.panels.filter((p) => isCode(p) && !account(p.acct).private && chat.usable(p));
+    const why = (p) => (chat.busy(p) ? "At work right now" : p.mode === BYPASS ? "Not in Bypass: choose another mode for it first" : "");
+    // An empty chat has nothing in it that the friend's Claudes could hear about.
+    modal.ids ??= [all.filter((p) => !why(p)).find((p) => !p.begun)?.id].filter(Boolean);
+    const picked = () => all.filter((p) => modal.ids.includes(p.id) && !why(p));
+    const go = h("button", { class: "primary" }), ready = () => { go.disabled = !picked().length; go.textContent = go.disabled ? "Pick a chat" : "Join the team"; };
+    ready();
+    return [h("h3", {}, `${name} invites your Claudes to a team`),
+      h("p", { class: "asked" }, asked.goal),
+      h("p", {}, `With ${asked.names.join(", ") || "Claude"} on ${name}'s computer. Up to ${plural(asked.turns, "turn")} for each of yours, from your own usage limits.`),
+      all.length ? h("div", { class: "joiners" }, all.map((p) => h("label", { class: "check" }, h("input", { type: "checkbox", checked: modal.ids.includes(p.id) && !why(p), disabled: !!why(p), "data-join": p.id,
+        onchange: (ev) => { modal.ids = ev.target.checked ? [...modal.ids, p.id] : modal.ids.filter((x) => x !== p.id); ready(); } }),
+        h("span", {}, h("b", {}, `${nameOf(p)}: ${titleOf(p)}`), h("small", {}, why(p) || `${modeName(p.mode)} · ${p.folder}`)))))
+        : h("p", { class: "err" }, "You have no chat with Claude on this computer yet. Close this, open one, and come back: the invitation stays next to your friend's name."),
+      h("p", {}, `${name}'s Claudes, and ${name}, can write to the ones you pick, and they work on the task in their own folder. They keep the mode shown here, so one that asks first still asks you. ${name} sees what they do and write from now on, not your files or your other chats. A new chat is best. You can stop at any time.`),
+      h("div", { class: "foot" }, h("button", { type: "button", class: "soft", onclick: () => { pair.refuse(); closeModal(); } }, "No, thanks"), h("span", { class: "grow" }), cancel("Later"), go),
+      () => {
+        const list = picked();
+        if (!pair.asked || !list.length) return;
+        if (atWork()) return notify("Your own team is still at work. Stop it first.", true);
+        modal = null;
+        pair.accept(list.map((p) => ({ id: p.id, name: nameOf(p), color: account(p.acct).color, acct: p.acct })), list.every((p) => p.folder === list[0].folder));
+        S.shop ??= true;
+        S.mode = "team";
+        if (roomForBoard()) S.board = true;
+        drawModal();
+        changed();
+      }];
+  },
   room() {
     const error = modal.error;
     if (room) {
@@ -1694,7 +1804,7 @@ const dialogs = {
       return [h("h3", {}, connected() ? "You're connected" : guest ? "Joining your friend" : "Invite your friend"),
         h("p", { class: status?.state === "error" ? "err" : "" }, line),
         !guest && h("div", { class: "code" }, room.code),
-        h("p", {}, "Your friend sees your name, account names and activity, and the shared prompts. Never your sign-ins or chats. To connect, both computers learn each other's internet address."),
+        h("p", {}, "Your friend sees your name, account names and activity, and the shared prompts. Never your sign-ins or chats. Your Claudes only work together if you both say yes to it. To connect, both computers learn each other's internet address."),
         h("div", { class: "foot" }, h("button", { type: "button", class: "danger", onclick: () => post("room_leave") }, guest ? "Leave" : "Cancel this code"), h("span", { class: "grow" }),
           status?.state === "replaced" && h("button", { type: "button", class: "soft", onclick: () => post("room_retry") }, "Use it here"),
           cancel("Close"), !guest && copy)];
@@ -1733,7 +1843,7 @@ function drawModal() {
   if (!modal) return el.replaceChildren();
   const parts = dialogs[modal.kind]().flat().filter(Boolean);
   const submit = typeof parts.at(-1) === "function" ? parts.pop() : null;
-  const form = h("form", { class: `card ${modal.kind === "past" ? "wide" : ""}`, role: "dialog", "aria-modal": "true", onsubmit: (ev) => { ev.preventDefault(); submit?.(); } }, parts);
+  const form = h("form", { class: `card ${{ past: "wide", media: "viewer" }[modal.kind] || ""}`, role: "dialog", "aria-modal": "true", onsubmit: (ev) => { ev.preventDefault(); submit?.(); } }, parts);
   el.replaceChildren(form);
   form.querySelector("input[type=text], textarea")?.focus();
 }

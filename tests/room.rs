@@ -175,3 +175,27 @@ async fn public_servers_introduce_two_strangers() {
     until(&mut g, "to guest", |e| *e == Event::Msg(draft("a"))).await;
     until(&mut h, "to host", |e| *e == Event::Msg(draft("b"))).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_team_crosses_the_room() {
+    let (_server, net) = relay().await;
+    let code = new_code();
+    let (host, mut h) = join(&code, Role::Host, net.clone());
+    let (guest, mut g) = join(&code, Role::Guest, net);
+    tokio::join!(connected(&mut h), connected(&mut g));
+    let team = |text: String| Msg::Team { id: "t".into(), body: serde_json::json!({ "op": "tell", "n": 1, "text": text }) };
+    host.send(team("Grüße 👋".into()));
+    until(&mut g, "a team message", |e| *e == Event::Msg(team("Grüße 👋".into()))).await;
+    // More than the interface ever sends arrives empty, and the room goes on.
+    guest.send(team("x".repeat(600_000)));
+    until(&mut h, "an emptied message", |e| matches!(e, Event::Msg(Msg::Team { body, .. }) if body.is_null())).await;
+    guest.send(draft("after"));
+    until(&mut h, "the next message", |e| *e == Event::Msg(draft("after"))).await;
+}
+
+#[test]
+fn older_versions_understand_each_other() {
+    // 2.6 does not say whether it can do teams.
+    let old: Msg = serde_json::from_str(r##"{"t":"presence","name":"Sam","color":"#112233","away":false,"editing":null,"focus":null,"accounts":[]}"##).unwrap();
+    assert!(matches!(old, Msg::Presence(p) if !p.teams));
+}

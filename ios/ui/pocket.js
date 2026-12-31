@@ -510,11 +510,18 @@ function drawUnder(c, a, busy) {
   draw(el, ["box", view.id], () => {
     const input = h("textarea", { rows: 1, placeholder: "Message Claude", "aria-label": `Message ${a.label}`, value: d.text, oninput: () => { d.text = input.value; grow(); foot(); } });
     const file = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: async () => { for (const f of [...file.files].slice(0, 6 - d.pics.length)) { const src = await shrink(f); if (src) d.pics.push(src); else notify("That picture could not be read.", true); } file.value = ""; foot(); } });
-    return h("div", { class: "cbox" }, h("div", { class: "extras" }), input, h("div", { class: "foot" }), file);
+    return [h("div", { class: "steps-now" }), h("div", { class: "later" }), h("div", { class: "cbox" }, h("div", { class: "extras" }), input, h("div", { class: "foot" }), file)];
   });
-  const [extras, input, bar, file] = el.firstChild.children;
+  const [extras, input, bar, file] = el.lastChild.children, [now_, later] = el.children;
+  // Claude's own list for the work at hand, and what waits until it is done. Computers before 2.7 do not send them.
+  const plan = c.plan || [], queue = c.queue || [], done = plan.filter((t) => t[0] === "done").length;
+  now_.hidden = !plan.length;
+  later.hidden = !queue.length;
+  draw(now_, [plan, view.steps], () => plan.length > 0 && [h("button", { type: "button", "aria-expanded": String(!!view.steps), onclick: () => { view.steps = !view.steps; drawChat(); } }, h("b", {}, done === plan.length ? "All steps done" : (plan.find((t) => t[0] === "doing") || plan.find((t) => t[0] !== "done"))[1]), h("small", {}, `${done} of ${plan.length}`)),
+    h("i", { style: `--part:${(done / plan.length) * 100}%` }), view.steps && h("ul", { class: "todo" }, plan.map(([state, title]) => h("li", { class: { done: "completed", doing: "in_progress" }[state] || "" }, title)))]);
+  draw(later, [queue], () => queue.map((q) => h("div", {}, h("span", {}, q.text), h("button", { type: "button", class: "text", onclick: () => please("queue", { chat: view.id, item: q.id, what: "send" }) }, "Send now"), iconButton("trash", "Throw it away", () => please("queue", { chat: view.id, item: q.id, what: "drop" })))));
   const grow = () => { input.style.height = "auto"; input.style.height = `${input.scrollHeight}px`; };
-  const submit = async () => {
+  const submit = async (wait = false) => {
     const { text, pics } = d, id = view.id;
     if (!text.trim() && !pics.length) return;
     Object.assign(d, { text: "", pics: [], busy: true });
@@ -522,19 +529,20 @@ function drawUnder(c, a, busy) {
     view.away = false;
     grow();
     foot();
-    const { ok } = await please("say", { chat: id, text, pics });
+    const { ok } = await please("say", { chat: id, text, pics, wait });
     d.busy = false;
     // Nothing that was written gets lost.
     if (!ok) { Object.assign(d, { text: d.text ? `${text}\n${d.text}` : text, pics: [...pics, ...d.pics] }); if (view?.id === id) input.value = d.text; }
     if (view?.id === id) { grow(); drawChat(); }
   };
   function foot() {
-    const empty = !d.text.trim() && !d.pics.length, now = chatOf(c.id) || c, halt = (now.mood === "generating" || now.mood === "waiting") && !(now.team && !empty);
+    const empty = !d.text.trim() && !d.pics.length, now = chatOf(c.id) || c, busy = now.mood === "generating" || now.mood === "waiting", halt = busy && empty;
     draw(extras, d.pics.map((x) => x.length + x.slice(-40)), () => d.pics.map((src) => h("span", { class: "tag pic" }, h("img", { src, alt: "Picture" }), iconButton("close", "Remove picture", () => { d.pics = d.pics.filter((x) => x !== src); foot(); }))));
-    draw(bar, [halt, empty, now.mode, now.model, now.effort, account(now.acct)?.models, !!d.busy], () => [iconButton("plus", "Add a picture", () => file.click()),
+    draw(bar, [halt, busy, now.team, empty, now.mode, now.model, now.effort, account(now.acct)?.models, !!d.busy], () => [iconButton("plus", "Add a picture", () => file.click()),
       modeButton(now, account(now.acct), (v) => please("set", { chat: now.id, what: "mode", value: v }), true), h("span", { class: "grow" }),
       modelButton(now, account(now.acct), (v) => please("set", { chat: now.id, what: "model", value: v }), (v) => please("set", { chat: now.id, what: "effort", value: v })),
-      halt ? iconButton("stop", "Stop", () => please("stop", { chat: now.id }), "go halt") : h("button", { type: "button", class: "icon go", "aria-label": "Send", disabled: empty || !!d.busy, onpointerdown: (ev) => ev.preventDefault(), onclick: submit }, icon("send"))]);
+      busy && !empty && !now.team && h("button", { type: "button", class: "soft wait", disabled: !!d.busy, onpointerdown: (ev) => ev.preventDefault(), onclick: () => submit(true) }, "Queue"),
+      halt ? iconButton("stop", "Stop", () => please("stop", { chat: now.id }), "go halt") : h("button", { type: "button", class: "icon go", "aria-label": "Send", disabled: empty || !!d.busy, onpointerdown: (ev) => ev.preventDefault(), onclick: () => submit() }, icon("send"))]);
     document.documentElement.style.setProperty("--foot", `${el.offsetHeight}px`);
   }
   foot();

@@ -19,6 +19,7 @@ export function h(tag, props = {}, ...kids) {
 }
 
 const PATHS = {
+  play: "M5.500 3.500l7 4.500-7 4.500z", queue: "M2.500 4h11M2.500 8h11M2.500 12h5.500M12 10v4M10 12h4",
   windows: "M2.500 5.500h8v7h-8zM5.500 5.500v-2h8v7h-3",
   dots: "M3.500 8h.01M8 8h.01M12.500 8h.01", down2: "M8 3v9.500M4 8.500l4 4 4-4",
   phone: "M5 2h6a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM7.200 11.800h1.600",

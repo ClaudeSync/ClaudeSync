@@ -17,6 +17,9 @@ const MAX_BLOCK: usize = 200_000;
 const MAX_OUTPUT: usize = 12_000;
 /// Long chats are shown from their end; Claude itself still knows all of it.
 const MAX_LINES: usize = 600;
+/// Largest picture that is shown, as it is stored (base64), and how much all pictures of one opened chat may take up.
+const MAX_PICTURE: usize = 7 << 20;
+const MAX_PICTURES: usize = 32 << 20;
 const MAX_LISTED: usize = 400;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -164,7 +167,25 @@ fn read(path: &Path, helper: bool) -> Option<Vec<Value>> {
         .filter_map(slim)
         .collect::<Vec<_>>();
     let skip = lines.len().saturating_sub(MAX_LINES);
-    Some(lines.into_iter().skip(skip).collect())
+    let mut lines: Vec<_> = lines.into_iter().skip(skip).collect();
+    // The newest pictures are the ones that somebody looks for.
+    let mut left = MAX_PICTURES;
+    for b in lines.iter_mut().rev().filter_map(|l| l["content"].as_array_mut()).flatten() {
+        let size = b["src"].as_str().map_or(0, str::len) + b["pictures"].as_array().map_or(0, |p| p.iter().filter_map(Value::as_str).map(str::len).sum());
+        if size > left {
+            b.as_object_mut()?.retain(|k, _| k != "src" && k != "pictures");
+        } else {
+            left -= size;
+        }
+    }
+    Some(lines)
+}
+
+/// A picture inside a message, ready to be shown.
+fn picture(b: &Value) -> Option<String> {
+    let (kind, data) = (b["source"]["media_type"].as_str()?, b["source"]["data"].as_str()?);
+    let known = matches!(kind, "image/png" | "image/jpeg" | "image/gif" | "image/webp");
+    (known && b["source"]["type"] == "base64" && data.len() <= MAX_PICTURE).then(|| format!("data:{kind};base64,{data}"))
 }
 
 /// How Claude Code marks a message that did not come from the person.
@@ -297,9 +318,17 @@ fn block(b: &Value) -> Option<Value> {
                 }).collect::<Vec<_>>().join("\n"),
                 _ => String::new(),
             };
-            json!({ "type": "tool_result", "id": b["tool_use_id"], "error": b["is_error"] == true, "text": cut(&text, MAX_OUTPUT) })
+            let mut result = json!({ "type": "tool_result", "id": b["tool_use_id"], "error": b["is_error"] == true, "text": cut(&text, MAX_OUTPUT) });
+            let pictures: Vec<_> = b["content"].as_array().into_iter().flatten().filter(|p| p["type"] == "image").filter_map(picture).take(8).collect();
+            if !pictures.is_empty() {
+                result["pictures"] = json!(pictures);
+            }
+            result
         }
-        "image" => json!({ "type": "image" }),
+        "image" => match picture(b) {
+            Some(src) => json!({ "type": "image", "src": src }),
+            None => json!({ "type": "image" }),
+        },
         _ => return None,
     })
 }
@@ -629,6 +658,13 @@ mod tests {
         assert_eq!(headline("<team_word to=\"everyone\">\nUse blue\n</team_word>").as_deref(), Some("Use blue"));
         assert_eq!(headline("<team_turn round=\"1\" rounds=\"2\" from=\"\" goal=\"Build it\">\nx").as_deref(), Some("Team: Build it"));
         assert_eq!(user["content"][0]["text"], "hi");
+        // Pictures come along if they are pictures, and not too large.
+        let picture = |kind: &str, data: String| json!({ "type": "image", "source": { "type": "base64", "media_type": kind, "data": data } });
+        let shown = slim(json!({ "type": "user", "message": { "content": [picture("image/png", "AAAA".into()), picture("text/html", "AAAA".into()), picture("image/png", "A".repeat(MAX_PICTURE + 1)),
+            { "type": "tool_result", "tool_use_id": "t", "content": [picture("image/jpeg", "BBBB".into()), { "type": "text", "text": "ok" }] }] } })).unwrap();
+        assert_eq!(shown["content"][0]["src"], "data:image/png;base64,AAAA");
+        assert!(shown["content"][1].get("src").is_none() && shown["content"][2].get("src").is_none());
+        assert_eq!((&shown["content"][3]["pictures"], &shown["content"][3]["text"]), (&json!(["data:image/jpeg;base64,BBBB"]), &json!("(picture)\nok")));
     }
 
     #[test]
