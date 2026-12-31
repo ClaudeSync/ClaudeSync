@@ -85,6 +85,8 @@ input[type=checkbox] { accent-color: var(--clay); width: 15px; height: 15px; mar
 .badge { background: var(--clay-deep); color: #fff; font-size: 11px; font-weight: 700; border-radius: 9px; padding: 0 6px; }
 .empty { color: var(--muted); padding: 2px 8px 8px; }
 #friend .soft { margin: 2px 8px; width: calc(100% - 16px); }
+#update { margin: 6px 10px 10px; padding: 11px 12px; border-radius: 12px; background: var(--box); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex: none; }
+#update b { flex: 1; min-width: 0; } #update p { flex: 1 0 100%; margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.4; } #update .link { font-size: 13px; } #update .primary { padding: 5px 12px; margin-left: auto; }
 #me { border-radius: 0; border-top: 1px solid var(--line); padding: 10px 14px; display: flex; gap: 10px; align-items: center; text-align: left; }
 #me:hover { background: var(--box); }
 .face { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #1f1e1d; font-weight: 700; background: var(--c); }

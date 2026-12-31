@@ -332,13 +332,15 @@ dependencies = [
 
 [[package]]
 name = "claudesync"
-version = "2.5.1"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "data-encoding",
  "iroh",
  "qrcodegen",
  "rand",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -353,7 +355,7 @@ dependencies = [
 
 [[package]]
 name = "claudesync-ios"
-version = "2.5.1"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "block2",

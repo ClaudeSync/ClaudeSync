@@ -36,6 +36,8 @@ let toTeam = "";
 let jobs = [];
 const hiddenNotes = new Set();
 let closed = false, background = true;
+/** What the program says about new versions, and the ones the person does not want to read about any more. */
+let upd = { on: true }, updSeen = "", updLooked = 0;
 /** The person's own phones: { id, name, since, on }. */
 let phones = [];
 let modal = null, dragging = false, openNote = null, editing = null, ready = false;
@@ -362,6 +364,13 @@ const on = {
   hidden() { closed = true; menu.close(); if (ready) post("save", { state: S }); },
   shown() { closed = false; refreshChats(); render(); layout(true); },
   next({ back }) { nextPanel(back); },
+  update(e) {
+    upd = { ...e, from: e.from || upd.from };
+    if (e.looked) updLooked = e.looked;
+    drawUpdate();
+    if (modal?.kind === "me") drawUpdateLine();
+    phone.soon();
+  },
   away(e) { away = e.away; render(); },
   flush() { clearTimeout(saveTimer); if (ready) post("save", { state: S }); post("bye"); },
   removed({ id }) {
@@ -755,7 +764,7 @@ setInterval(() => {
 /** What the phone's lists show. No sign-ins, no paths of files: only names, moods and choices. */
 function forPhone() {
   return {
-    v: 1, app: version, me: S.me, folders: [...new Set([...(S.folders || []).slice(0, 12), ...chat.folders.known])],
+    v: 1, app: version, update: upd.release?.ipa ? { version: upd.release.version, page: upd.release.page } : null, me: S.me, folders: [...new Set([...(S.folders || []).slice(0, 12), ...chat.folders.known])],
     accounts: S.accounts.map((a) => {
       const plan = chat.planOf(a), x = usageOf(a);
       return { id: a.id, label: a.label, color: a.color, mood: accountMood(a), ready: !!plan, plan: plan?.plan || "", models: a.models || [], pick: chat.defaults(a.id), usage: x && { state: x.state, at: x.at, rows: x.rows } };
@@ -870,6 +879,29 @@ function notify(text, bad = false) {
   el.hidden = false;
   noticeTimer = setTimeout(hideNotice, bad ? 12000 : 6000);
   layout();
+}
+/** The card above the person's name: a new version, or that this one is new. */
+function drawUpdate() {
+  const { ready: now, newer, release, installed, from } = upd, page = release?.page || "https://github.com/jakedev2/ClaudeSync/releases";
+  const what = now ? `ready ${now}` : newer && !installed ? `out ${release.version}` : from ? `new ${version}` : "";
+  $("update").hidden = !what || updSeen === what;
+  const news = () => h("button", { type: "button", class: "link", onclick: () => post("external", { url: page }) }, "What is new");
+  const away = () => iconButton("close", "Dismiss", () => { updSeen = what; drawUpdate(); });
+  draw($("update"), [what, page], () => (now ? [h("b", {}, `Version ${now} is ready`), away(), h("p", {}, "It opens the next time ClaudeSync starts, or right now."), news(), h("button", { type: "button", class: "primary", onclick: updateNow }, "Restart")]
+    : what.startsWith("out") ? [h("b", {}, `Version ${release.version} is out`), away(), h("p", {}, "This copy is not installed, so it cannot update itself."), h("button", { type: "button", class: "primary", onclick: () => post("external", { url: page }) }, "Download")]
+    : [h("b", {}, `Updated to ${version}`), away(), news()]));
+}
+function updateNow() {
+  const busy = S.panels.filter((p) => moodOf(p) === "generating").length;
+  if (busy || atWork()) openModal({ kind: "restart", busy }); else post("update_now");
+}
+/** In the profile: whether this is the newest version. */
+function drawUpdateLine() {
+  const el = $("update-line");
+  if (!el) return;
+  const { on, busy, error, ready: now, newer, release } = upd;
+  el.replaceChildren(h("span", {}, busy ? (newer ? `Downloading ${release.version}…` : "Looking for a new version…") : now ? `Version ${now} is ready and opens with the next start.` : error ? `That did not work: ${error}.` : newer ? `Version ${release.version} is out.` : release ? `This is the newest version. Checked ${ago(updLooked)}.` : ""), " ",
+    !busy && !now && h("button", { type: "button", class: "link", onclick: () => post("update_look") }, error ? "Try again" : "Check now"));
 }
 function hideNotice() { $("notice").hidden = true; layout(); }
 
@@ -1488,14 +1520,21 @@ const dialogs = {
   me() {
     const name = h("input", { type: "text", maxlength: 40, value: S.me.name });
     let color = S.me.color;
-    const stay = h("input", { type: "checkbox", checked: background });
+    const stay = h("input", { type: "checkbox", checked: background }), fresh = h("input", { type: "checkbox", checked: upd.on });
+    setTimeout(drawUpdateLine);
     return [h("h3", {}, "Your profile"), field("Name", name), colorPicker(color, (c) => { color = c; }),
       h("label", { class: "check" }, stay, h("span", {}, "Keep running when I close the window")),
       h("p", {}, "Your Claudes go on working. The icon next to the clock opens ClaudeSync again, and quits it with a right-click."),
+      upd.installed && h("label", { class: "check" }, fresh, h("span", {}, "Keep ClaudeSync up to date")),
+      h("p", { id: "update-line" }),
       h("p", {}, `ClaudeSync ${version}. Unofficial: not made by or affiliated with Anthropic. Claude is a trademark of Anthropic.`),
       h("button", { type: "button", class: "link", onclick: () => openModal({ kind: "licenses" }) }, "Fonts and open-source licences"),
       h("div", { class: "foot" }, cancel(), h("button", { class: "primary" }, "Save")),
-      () => { if (!name.value.trim()) return; S.me = { name: name.value.trim(), color }; if (stay.checked !== background) post("background", { keep: (background = stay.checked) }); closeModal(); changed(); }];
+      () => { if (!name.value.trim()) return; S.me = { name: name.value.trim(), color }; if (stay.checked !== background) post("background", { keep: (background = stay.checked) }); if (upd.installed && fresh.checked !== upd.on) post("updates", { on: fresh.checked }); closeModal(); changed(); }];
+  },
+  restart() {
+    return [h("h3", {}, "Restart for the update?"), h("p", {}, `${modal.busy > 1 ? `${modal.busy} chats are` : modal.busy ? "A chat is" : "Your team is"} still at work and would be stopped. Your chats are saved, and the update also opens by itself with the next start.`),
+      h("div", { class: "foot" }, cancel(), h("button", { class: "primary" }, "Restart now")), () => { closeModal(); post("update_now"); }];
   },
   window() {
     const w = S.wins.find((x) => x.id === modal.id), name = h("input", { type: "text", maxlength: 40, value: w.name });

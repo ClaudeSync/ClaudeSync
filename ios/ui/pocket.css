@@ -27,6 +27,7 @@ button:active:enabled { opacity: .65; }
 #link { display: flex; align-items: center; gap: 8px; max-width: 52%; padding: 7px 12px; border-radius: 20px; background: var(--box); color: var(--muted); font-size: 14px; } #link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #link::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--wait); flex: none; } #link.on::before { background: var(--good); } #link.off::before { background: var(--bad); }
 #lost { margin: 0 14px 10px; padding: 10px 14px; border-radius: 12px; background: #33291f; color: var(--wait); font-size: 14.5px; line-height: 1.4; }
+#update { margin: 0 14px 10px; padding: 10px 14px; border-radius: 12px; background: var(--box); display: flex; align-items: center; gap: 12px; text-align: left; font-size: 14.5px; line-height: 1.4; flex: none; } #update span { flex: 1; color: var(--muted); } #update b { display: block; color: var(--text); font-size: 15.5px; } #update i { font-style: normal; font-weight: 600; color: var(--clay); }
 #home main { flex: 1; min-height: 0; position: relative; } .tab { position: absolute; inset: 0; padding: 2px 14px 18px; } .old .tab { opacity: .55; }
 /* The bar floats over the page like a piece of glass. From iOS 26 on, the system draws a real one in its place (phone.rs). */
 #nav { position: absolute; z-index: 1; left: 50%; transform: translateX(-50%); bottom: max(12px, calc(var(--low) - 8px)); width: min(calc(100% - 42px), 400px); height: 62px; padding: 4px; border-radius: 31px; touch-action: none; isolation: isolate;

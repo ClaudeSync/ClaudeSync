@@ -44,6 +44,11 @@ export function icon(name) {
 }
 export const iconButton = (name, label, onclick, cls = "") => h("button", { type: "button", class: `icon ${cls}`, title: label, "aria-label": label, onclick }, icon(name));
 export const clock = (at) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+/** True if version `a`, like 2.6.0, comes after `b`. */
+export function newer(a, b) {
+  const n = (v) => (/^\d+\.\d+\.\d+$/.test(v || "") ? v.split(".").map(Number) : null), x = n(a), y = n(b), at = x && y ? x.findIndex((v, i) => v !== y[i]) : -1;
+  return at >= 0 && x[at] > y[at];
+}
 export const today = () => new Date().toDateString();
 export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 export const elapsed = (since) => { const s = Math.max(0, Math.round((Date.now() - since) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };

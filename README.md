@@ -16,6 +16,16 @@ Unofficial and free: not made by or affiliated with Anthropic.
 
 To update, run a newer setup; accounts and settings stay. To remove it, use Windows' own list of installed apps.
 
+## Updates
+
+ClaudeSync looks for a new version on GitHub every hour, downloads it, and opens it the next time it starts, or when you click
+**Restart** in the message at the bottom left. It never restarts by itself, so no Claude is interrupted. If a new version does
+not start, the one before it comes back. Click your name at the bottom left to check at once or to switch this off. A copy
+that runs without being installed only tells you that there is a new version.
+
+An iPhone app from outside the App Store cannot update itself. When a new one is out, it says so and opens the download page.
+Install the new one over the old one, and it stays connected.
+
 ## Closing the window
 
 Closing the window does not end ClaudeSync: chats and teams go on, and your friend stays connected. An icon next to the
@@ -165,6 +175,8 @@ read, opened on claude.ai, or continued on this computer.
   passwords or keys. Each account has its own browser profile and its own Claude Code folder.
 - Usage limits: Claude Code asks Anthropic for them with its own sign-in and gives ClaudeSync only the numbers. They are not
   stored, and your friend does not see them.
+- Looking for updates asks GitHub for the newest version. Nothing about you is sent along, but GitHub sees your internet
+  address, like any website.
 - Your phone talks only to your computer. What it shows is not stored on it, except the key that your computer knows it by.
 - Your friend sees: your name, account names, colours and activity, shared prompts, and drafts you send. They cannot
   use your accounts, your Claude or your computer. Tick "Hide this account" to leave an account out.
@@ -196,3 +208,4 @@ does it (Actions, "Build"), and tries it in the simulator. Publishing a release 
 against a stand-in for the model (`code.mjs`, `work.mjs`, `team.mjs`, `board.mjs`, `usage.mjs`,
 `background.mjs`, `phone.mjs`, with `api.mjs`, `limits.mjs` and `window.c`). `pocket.mjs` connects the phone's page and the computer's page in a browser.
 `CLAUDESYNC_RELAY=http://host:3340` uses your own relay (`cargo run --example relay`) instead of the public ones.
+`CLAUDESYNC_UPDATES=http://127.0.0.1:…` takes updates from a stand-in for GitHub on the same computer.

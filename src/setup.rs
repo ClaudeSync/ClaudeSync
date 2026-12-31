@@ -2,6 +2,7 @@
 //! from the download is the same one that gets installed, so there is nothing else to unpack.
 use crate::{app::asset, sys};
 use anyhow::{Context, Result, bail};
+use claudesync::{store::Store, update::{self, Plan}};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{borrow::Cow, fs, path::{Path, PathBuf}, process::Command, thread, time::Duration};
@@ -58,6 +59,95 @@ fn program() -> PathBuf {
 pub fn is_installed_copy() -> bool {
     let real = |p: PathBuf| p.canonicalize().ok();
     std::env::current_exe().ok().and_then(real).is_some_and(|exe| real(program()) == Some(exe))
+}
+
+/// What is remembered about updates, and where a new version waits for the next start.
+pub const PLAN: &str = "update.json";
+pub fn waiting(store: &Store) -> PathBuf {
+    store.dir().join("update").join(update::SETUP)
+}
+fn aside(name: &str) -> PathBuf {
+    folder().join(name)
+}
+
+/// Puts a program in the place of the running one, which stays next to it as `away`. A running program cannot be
+/// overwritten, but it can be renamed.
+fn trade(new: &Path, away: &Path) -> Result<()> {
+    let _ = fs::remove_file(away);
+    fs::rename(program(), away).context("the program could not be moved aside")?;
+    if let Err(e) = fs::rename(new, program()) {
+        fs::rename(away, program()).context("the program is now called ClaudeSync.old")?;
+        return Err(e).context("the new version could not be put in place");
+    }
+    Ok(())
+}
+
+fn put_in_place(store: &Store, sha256: &str) -> Result<()> {
+    let bytes = fs::read(waiting(store)).context("the new version is gone")?;
+    if update::fingerprint(&bytes) != sha256 {
+        bail!("the new version is damaged");
+    }
+    let new = aside("ClaudeSync.new");
+    fs::write(&new, &bytes)?;
+    trade(&new, &aside("ClaudeSync.old"))
+}
+
+/// Before anything else is open: brings in a version that was downloaded, or goes back to the one before if the new one
+/// does not start. True if the program has changed, and has to be started again.
+pub fn renew() -> bool {
+    let Ok(store) = Store::open(sys::data_dir()) else { return false };
+    let Some(old) = store.load::<Plan>(PLAN) else { return false };
+    let mut plan = old.clone();
+    let mut changed = false;
+    if plan.from.is_some() {
+        // The interface takes this away as soon as it is there.
+        plan.starts += 1;
+        if plan.starts > 2 {
+            changed = trade(&aside("ClaudeSync.old"), &aside("ClaudeSync.bad")).is_ok();
+            plan = Plan { off: plan.off, skip: Some(VERSION.into()), ..Plan::default() };
+        }
+    } else if let Some(ready) = plan.ready.clone() {
+        if !update::newer(&ready.version, VERSION) {
+            plan.ready = None;
+        } else if put_in_place(&store, &ready.sha256).is_ok() {
+            changed = true;
+            plan = Plan { off: plan.off, from: Some(VERSION.into()), skip: plan.skip, ..Plan::default() };
+        } else {
+            // A virus scanner may hold the file for a moment. If it goes on, the file is fetched again.
+            plan.failed += 1;
+            if plan.failed > 2 {
+                plan = Plan { ready: None, failed: 0, ..plan };
+            }
+        }
+        if plan.ready.is_none() {
+            let _ = fs::remove_file(waiting(&store));
+        }
+    }
+    if plan != old {
+        let _ = store.save(PLAN, &plan);
+    }
+    changed
+}
+
+/// Goes back at once, when the person has seen that the new version does not start.
+pub fn give_up() -> bool {
+    let Ok(store) = Store::open(sys::data_dir()) else { return false };
+    let Some(plan) = store.load::<Plan>(PLAN).filter(|p| p.from.is_some() && is_installed_copy()) else { return false };
+    let _ = store.save(PLAN, &Plan { starts: 2, ..plan });
+    renew()
+}
+
+/// This version works: the one before it can go, and Windows' list of programs shows the right number.
+pub fn settled() {
+    for name in ["ClaudeSync.old", "ClaudeSync.bad"] {
+        let _ = fs::remove_file(aside(name));
+    }
+    if is_installed_copy() && installed_version().is_some_and(|v| v != VERSION) {
+        let _ = set_text("DisplayVersion", VERSION);
+        if let Ok(file) = fs::metadata(program()) {
+            let _ = set_number("EstimatedSize", file.len() as u32 / 1024);
+        }
+    }
 }
 
 fn installed_version() -> Option<String> {
@@ -151,7 +241,10 @@ fn uninstall(data: bool) -> Result<()> {
     for link in links().into_iter().flatten() {
         let _ = fs::remove_file(link);
     }
-    let _ = fs::remove_file(folder().join("ClaudeSync.new"));
+    for name in ["ClaudeSync.new", "ClaudeSync.old", "ClaudeSync.bad"] {
+        let _ = fs::remove_file(aside(name));
+    }
+    let _ = fs::remove_dir_all(sys::data_dir().join("update"));
     let _ = fs::remove_dir(folder());
     unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(KEY)) }.ok()?;
     if data {

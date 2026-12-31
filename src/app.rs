@@ -1,7 +1,7 @@
 //! The window, the interface view, and the glue between interface, account panels and room.
 use crate::{claude::{self, Agent, Home, Output, Start, Task, Term}, panel::{self, Panel, Report}, setup, sys, tray::Tray};
 use anyhow::{Context, Result};
-use claudesync::{chats, notes::{Note, Notes}, phone::{Computer, Door, DoorEvent, Pairing, Phone}, policy, room::{self, Event as RoomEvent, Msg, Net, Presence, Role, Room, Status}, store::Store};
+use claudesync::{chats, notes::{Note, Notes}, phone::{Computer, Door, DoorEvent, Pairing, Phone}, policy, room::{self, Event as RoomEvent, Msg, Net, Presence, Role, Room, Status}, store::Store, update::{self, Plan, Ready, Release}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -36,6 +36,10 @@ fn watch_start() {
         if STARTED.load(Ordering::Relaxed) {
             return;
         }
+        if setup::give_up() {
+            again();
+            std::process::exit(1);
+        }
         if sys::ask("ClaudeSync's browser engine is not responding.\n\nRestart ClaudeSync now? Nothing is lost.") {
             if let Ok(exe) = std::env::current_exe() {
                 let _ = std::process::Command::new(exe).args([RESTARTED, setup::PORTABLE]).spawn();
@@ -44,6 +48,17 @@ fn watch_start() {
         }
     });
 }
+
+/// Starts the installed program. It waits until this one has ended.
+fn again() {
+    if let Ok(exe) = std::env::current_exe() {
+        // This one may have been renamed for an update.
+        let _ = std::process::Command::new(exe.with_file_name("ClaudeSync.exe")).arg(RESTARTED).spawn();
+    }
+}
+
+/// How long until the next look for a new version.
+const LOOK_AGAIN: Duration = Duration::from_secs(60 * 60);
 
 /// Puts the cursor into the message box unless it is somewhere useful already.
 const FOCUS_BOX: &str = r#"location.origin === "https://claude.ai" && document.activeElement === document.body
@@ -64,6 +79,8 @@ pub enum UserEvent {
     Idle(u32),
     /// Something for the interface from another thread.
     Emit(Value),
+    /// News from the search for a new version.
+    Update(News),
     /// The window is to be opened again.
     Show,
     /// The window has been opened again, from here or from outside.
@@ -73,6 +90,14 @@ pub enum UserEvent {
     /// The person wants to quit: save first.
     Leave,
     Quit,
+}
+
+pub enum News {
+    /// Time to look.
+    Look,
+    Found(Release),
+    Loaded(Ready),
+    Failed(String),
 }
 
 /// What everything that creates a view needs.
@@ -163,6 +188,12 @@ enum Cmd {
     /// Shows a code for one more phone.
     PhonePair,
     PhonePairStop,
+    /// Looks for a new version now.
+    UpdateLook,
+    /// Whether new versions are looked for and installed.
+    Updates { on: bool },
+    /// Closes ClaudeSync and opens the new version.
+    UpdateNow,
     PhoneForget { id: String },
     /// Something for one phone, or for all that are there.
     PhoneSend { #[serde(default)] to: Option<String>, msg: Value },
@@ -230,6 +261,12 @@ struct App {
     here: HashSet<String>,
     away: bool,
     closing: bool,
+    plan: Plan,
+    release: Option<Release>,
+    /// Looking or downloading.
+    updating: bool,
+    /// Opens again after it has closed.
+    restart: bool,
 }
 
 /// Where the network starts. The variable is for tests without the internet.
@@ -281,7 +318,13 @@ pub fn main() {
         tries += 1;
         std::thread::sleep(Duration::from_millis(200));
     }
+    if setup::is_installed_copy() && setup::renew() {
+        return again();
+    }
     if let Err(e) = start() {
+        if setup::give_up() {
+            return again();
+        }
         sys::alert(&format!("ClaudeSync could not start.\n\n{e:#}"));
     }
 }
@@ -404,6 +447,10 @@ fn start() -> Result<()> {
         terms: HashMap::new(),
         index: Default::default(),
         finder: Default::default(),
+        plan: store.load(setup::PLAN).unwrap_or_default(),
+        release: None,
+        updating: false,
+        restart: false,
         notes: store.load("shared.json").unwrap_or_default(),
         phones: store.load("phones.json").unwrap_or_default(),
         door: None,
@@ -426,6 +473,9 @@ fn start() -> Result<()> {
         match event {
             Event::UserEvent(UserEvent::Quit) => {
                 app.quit();
+                if app.restart {
+                    again();
+                }
                 *flow = ControlFlow::Exit;
             }
             Event::UserEvent(e) => app.on(e),
@@ -534,6 +584,86 @@ impl App {
         self.terms.clear();
     }
 
+    /// What the interface shows about updates.
+    fn tell_update(&self, more: Value) {
+        let mut news = json!({ "ev": "update", "on": !self.plan.off, "installed": setup::is_installed_copy(), "busy": self.updating, "release": self.release,
+            "newer": self.release.as_ref().is_some_and(|r| self.wanted(r)), "ready": self.plan.ready.as_ref().map(|r| &r.version) });
+        if let (Some(news), Value::Object(more)) = (news.as_object_mut(), more) {
+            news.extend(more);
+        }
+        self.emit(news);
+    }
+
+    fn wanted(&self, release: &Release) -> bool {
+        update::newer(&release.version, env!("CARGO_PKG_VERSION")) && self.plan.skip.as_ref() != Some(&release.version)
+    }
+
+    fn save_plan(&self) {
+        let _ = self.store.save(setup::PLAN, &self.plan);
+    }
+
+    fn look_for_update(&mut self) {
+        if self.updating || self.closing {
+            return;
+        }
+        self.updating = true;
+        self.tell_update(Value::Null);
+        let proxy = self.shell.proxy.clone();
+        self.rt.spawn(async move {
+            let news = update::look().await.map_or_else(|e| News::Failed(format!("{e:#}")), News::Found);
+            let _ = proxy.send_event(UserEvent::Update(news));
+        });
+    }
+
+    fn update_news(&mut self, news: News) {
+        match news {
+            News::Look => {
+                self.later(LOOK_AGAIN.as_millis() as u64, UserEvent::Update(News::Look));
+                if !self.plan.off {
+                    self.look_for_update();
+                }
+            }
+            News::Found(release) => {
+                let file = release.setup.clone().filter(|f| self.wanted(&release) && setup::is_installed_copy() && !self.plan.off
+                    && !self.plan.ready.as_ref().is_some_and(|r| r.sha256 == f.sha256));
+                let version = release.version.clone();
+                self.release = Some(release);
+                self.updating = file.is_some();
+                if let Some(file) = file {
+                    let (proxy, to) = (self.shell.proxy.clone(), setup::waiting(&self.store));
+                    // While it is replaced, the version that waited there is not complete.
+                    if self.plan.ready.take().is_some() {
+                        self.save_plan();
+                    }
+                    self.rt.spawn(async move {
+                        let news = match update::fetch(&file, &to).await {
+                            Ok(()) => News::Loaded(Ready { version, sha256: file.sha256 }),
+                            Err(e) => News::Failed(format!("{e:#}")),
+                        };
+                        let _ = proxy.send_event(UserEvent::Update(news));
+                    });
+                }
+                self.tell_update(json!({ "looked": now_ms() }));
+            }
+            News::Loaded(ready) => {
+                self.updating = false;
+                // It may have been switched off in the meantime.
+                if self.plan.off {
+                    let _ = std::fs::remove_file(setup::waiting(&self.store));
+                } else {
+                    self.plan.ready = Some(ready);
+                    self.plan.failed = 0;
+                    self.save_plan();
+                }
+                self.tell_update(Value::Null);
+            }
+            News::Failed(why) => {
+                self.updating = false;
+                self.tell_update(json!({ "error": why }));
+            }
+        }
+    }
+
     /// Does something slow without holding up the window, then hands the result to the interface.
     fn background(&self, work: impl FnOnce() -> Value + Send + 'static) {
         let proxy = self.shell.proxy.clone();
@@ -606,6 +736,7 @@ impl App {
                 }
             }
             UserEvent::Emit(event) => self.emit(event),
+            UserEvent::Update(news) => self.update_news(news),
             UserEvent::Show => self.show(),
             UserEvent::Shown => self.shown(),
             UserEvent::Taskbar => self.tray.add(),
@@ -617,7 +748,7 @@ impl App {
     fn command(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Ready => {
-                STARTED.store(true, Ordering::Relaxed);
+                let first = !STARTED.swap(true, Ordering::Relaxed);
                 let saved: Option<SavedRoom> = self.store.load("room.json");
                 if let (None, Some(saved)) = (&self.room, saved) {
                     if let Some(code) = sys::unprotect(&saved.code).ok().and_then(|b| String::from_utf8(b).ok()) {
@@ -638,6 +769,16 @@ impl App {
                     "version": env!("CARGO_PKG_VERSION"),
                     "folders": sys::folders(),
                 }));
+                let from = self.plan.from.take();
+                if from.is_some() {
+                    self.plan.starts = 0;
+                    self.save_plan();
+                }
+                if first {
+                    setup::settled();
+                    self.later(8000, UserEvent::Update(News::Look));
+                }
+                self.tell_update(json!({ "from": from }));
             }
             Cmd::Save { state } => {
                 if let Err(e) = self.store.save("state.json", &state) {
@@ -757,6 +898,23 @@ impl App {
                 self.background.keep = keep;
                 let _ = self.store.save("background.json", &self.background);
             }
+            Cmd::UpdateLook => self.look_for_update(),
+            Cmd::Updates { on } => {
+                self.plan.off = !on;
+                self.plan.skip = None;
+                if !on && self.plan.ready.take().is_some() {
+                    let _ = std::fs::remove_file(setup::waiting(&self.store));
+                }
+                self.save_plan();
+                self.tell_update(Value::Null);
+                if on {
+                    self.look_for_update();
+                }
+            }
+            Cmd::UpdateNow => if self.plan.ready.is_some() && !self.closing {
+                self.restart = true;
+                self.leave();
+            },
             Cmd::PhonePair => self.pair_phone(),
             Cmd::PhonePairStop => self.pairing = None,
             Cmd::PhoneForget { id } => {
