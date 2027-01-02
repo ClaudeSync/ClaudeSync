@@ -3,6 +3,7 @@
  "s": {
   "v": 1,
   "app": "2.8.0",
+  "clips": true,
   "update": {
    "version": "99.0.0",
    "page": "https://github.com/ClaudeSync/ClaudeSync/releases/latest"

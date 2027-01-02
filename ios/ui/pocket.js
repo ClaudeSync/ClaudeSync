@@ -562,7 +562,7 @@ async function addClips(d, files, show) {
   d.reading += some.length;
   show();
   for (const f of some) {
-    try { d.clips.push(await readFile(f)); } catch { notify("That video could not be read.", true); }
+    try { d.clips.push(await readFile(f)); } catch (e) { post("log", { text: `video: ${e.message}` }); notify("That video could not be read.", true); }
     d.reading--;
     show();
   }
