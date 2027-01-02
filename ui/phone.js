@@ -2,6 +2,7 @@
 // is done there happens here, through the same doors as a click on this page. Sign-ins and keys are never sent, and
 // the phone can never switch off Claude's checks.
 import { BYPASS } from "./modes.js";
+import { fromPhone } from "./video.js";
 
 const VERSION = 1, BEAT = 150, FIRST = 60, LONG = 40000;
 let app;
@@ -95,7 +96,7 @@ const acts = {
     return el?._more ? { more: el._more() } : { ok: false };
   },
   past: () => ({ list: app.past() }),
-  say: (w, { chat, text, pics, wait }) => app.say(chat, String(text || ""), (Array.isArray(pics) ? pics : []).filter((x) => /^data:image\/(png|jpeg|gif|webp);base64,[\w+/=]+$/.test(x)).slice(0, 6), wait === true),
+  say: (w, { chat, text, pics, wait, clips }) => app.say(chat, String(text || ""), (Array.isArray(pics) ? pics : []).filter((x) => /^data:image\/(png|jpeg|gif|webp);base64,[\w+/=]+$/.test(x)).slice(0, 6), wait === true, (Array.isArray(clips) ? clips : []).slice(0, 2).map(fromPhone).filter(Boolean)),
   /** One of the messages that wait for Claude: "send" or "drop". */
   queue: (w, { chat, item, what }) => app.queue(chat, String(item), what === "send" ? "send" : "drop"),
   stop: (w, { chat, sub }) => app.stop(chat, sub),

@@ -25,7 +25,7 @@ const FILL: &str = include_str!("fill.js");
 const RESTARTED: &str = "--restarted";
 /// Quits a running ClaudeSync, also when it is in the background.
 const QUIT: &str = "--quit";
-pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'";
+pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; font-src 'self'; connect-src 'self'";
 /// Set once the interface has answered for the first time.
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -346,6 +346,7 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/team.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/team.js")),
         "/crew.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/crew.js")),
         "/media.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/media.js")),
+        "/video.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/video.js")),
         "/queue.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/queue.js")),
         "/pair.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/pair.js")),
         "/usage.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/usage.js")),

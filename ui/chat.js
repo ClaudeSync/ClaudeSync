@@ -5,8 +5,9 @@ import { select } from "./menu.js";
 import { BYPASS, modeButton, modelButton, modelOf, modeName, readModels } from "./modes.js";
 import { critter } from "./critter.js";
 import { ALLOW, SERVER, serve, teamTool } from "./crew.js";
-import { kindOf, preview } from "./media.js";
+import { kindOf, preview, urlOf } from "./media.js";
 import * as queue from "./queue.js";
+import * as video from "./video.js";
 import { follow } from "./stickies.js";
 import { markdown, copyButton } from "./markdown.js";
 import { cut } from "./phone.js";
@@ -62,7 +63,7 @@ export const planOf = (a) => { const c = a.code && checks.get(a.code.own ? a.id 
 
 export function build(p, e) {
   const c = app.live.get(p.id).code = { run: 0, on: false, task: "chat", cards: new Map(), asks: new Map(), refused: new Set(), text: null, last: null, talk: [], images: [], files: [], view: null, loaded: false, next: null,
-    helpers: new Map(), sub: null, asked: new Map(), team: false, trail: [], step: "", plan: [], writes: new Map(), kept: new Map(), paused: false, soon: false, followed: false, free: false, renew: false, helped: false, said: "" };
+    helpers: new Map(), sub: null, asked: new Map(), team: false, trail: [], step: "", plan: [], writes: new Map(), kept: new Map(), videos: new Map(), sending: null, paused: false, soon: false, followed: false, free: false, renew: false, helped: false, said: "" };
   e.card = h("div", { class: "stage" });
   e.termStrip = h("div", { class: "strip" });
   e.termBox = h("div", { class: "term" });
@@ -77,7 +78,7 @@ export function build(p, e) {
   e.input = h("textarea", { rows: 1, placeholder: "Message Claude", "aria-label": `Message ${app.account(p.acct).label}`, value: p.draft,
     oninput: () => { p.draft = e.input.value; grow(e); drawFoot(p); app.save(); },
     onkeydown: (ev) => { if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); submit(p, ev.ctrlKey); } },
-    onpaste: (ev) => paste(p, ev) });
+    onpaste: (ev) => { const files = [...(ev.clipboardData?.items || [])].filter((x) => x.kind === "file").map((x) => x.getAsFile()).filter((f) => f && /^(image|video)\//.test(f.type)); if (files.length) { ev.preventDefault(); take(p, files); } } });
   e.extras = h("div", { class: "extras" });
   e.foot = h("div", { class: "foot" });
   e.plan = h("div", { class: "progress" });
@@ -229,9 +230,14 @@ function editQueued(p, id) {
   app.changed();
   focus(p);
 }
-export function sendQueued(p, id) {
-  const l = app.live.get(p.id), c = l.code, q = queue.take(p, c.kept, id);
-  if (!q) return false;
+export function sendQueued(p, id, again = () => sendQueued(p, id)) {
+  const l = app.live.get(p.id), c = l.code, waits = (p.queue || []).find((q) => q.id === id);
+  if (!waits) return false;
+  if (!seen(p, { files: waits.files || [], images: c.kept.get(id) || [] }, again)) return true;
+  const q = queue.take(p, c.kept, id);
+  // Nothing is left of it if its only video could not be read.
+  q.images = q.images.filter((i) => i.src);
+  if (!q.text && !q.files.length && !q.images.length) { app.changed(); return true; }
   // The parts are taken out while they are sent, and what is in the message box stays there.
   const parts = { files: q.files, images: q.images };
   const ok = app.inTeam(p.id) && q.text && !q.files.length && !q.images.length ? app.word(p, q.text) : working_(p, l) || app.inTeam(p.id) ? followUp(p, q.text, parts) : say(p, q.text, parts);
@@ -246,7 +252,7 @@ export const held = (p, on) => { const c = code(p); if (c) c.paused = on; };
 export function goOn(p) {
   const l = app.live.get(p.id), c = l?.code;
   if (!c || !p.queue?.length || c.paused || app.inTeam(p.id) || !usable(p) || busy(p)) return false;
-  return sendQueued(p, p.queue[0].id);
+  return sendQueued(p, p.queue[0].id, () => goOn(p));
 }
 /** A message that came while Claude Code was being started anew goes out once the chat is there again. */
 function soon(p) {
@@ -280,10 +286,12 @@ export function followUp(p, text, parts = code(p)) {
 function drawFoot(p) {
   const l = app.live.get(p.id), e = l.els, c = l.code, a = app.account(p.acct), busy = l.status === "generating";
   const empty = !p.draft.trim() && !c.images.length && !c.files.length;
-  draw(e.extras, [p.carry?.title, c.files, c.images.map((i) => i.id)], () => [
+  const clips = c.files.filter((f) => kindOf(f) === "video").map((f) => videoOf(p, f)), about = (v) => h("small", {}, v.busy ? "Reading…" : v.clip ? `${video.clock(v.clip.length)}, Claude sees ${v.clip.count} moments of it` : "Claude cannot see it");
+  draw(e.extras, [p.carry?.title, c.files, c.images.map((i) => [i.id, !!i.busy]), clips.map((v) => v.busy), !!c.sending], () => [
     p.carry && h("span", { class: "tag" }, icon("chat"), h("span", {}, `Goes on from: ${p.carry.title}`), iconButton("close", "Do not send the earlier chat along", () => { p.carry = null; app.changed(); })),
-    ...c.files.map((f) => h("span", { class: `tag ${kindOf(f) ? "pic" : ""}`, title: f }, kindOf(f) ? preview({ path: f }, app.look) : icon("file"), !kindOf(f) && h("span", {}, baseName(f)), iconButton("close", `Remove ${baseName(f)}`, () => { c.files = c.files.filter((x) => x !== f); drawFoot(p); }))),
-    ...c.images.map((i) => h("span", { class: "tag pic" }, preview({ src: i.src, name: "Pasted picture" }, app.look), iconButton("close", "Remove picture", () => { c.images = c.images.filter((x) => x !== i); drawFoot(p); })))]);
+    ...c.files.map((f) => h("span", { class: `tag ${kindOf(f) ? "pic" : ""}`, title: f }, kindOf(f) ? preview({ path: f }, app.look) : icon("file"), !kindOf(f) && h("span", {}, baseName(f)), kindOf(f) === "video" && about(videoOf(p, f)), iconButton("close", `Remove ${baseName(f)}`, () => { c.files = c.files.filter((x) => x !== f); drawFoot(p); }))),
+    ...c.images.map((i) => h("span", { class: "tag pic" }, i.src ? preview({ src: i.src, name: i.name || "Pasted picture" }, app.look) : icon("play"), i.name && h("span", {}, i.name), i.name && about(i), iconButton("close", i.name ? `Remove ${i.name}` : "Remove picture", () => { c.images = c.images.filter((x) => x !== i); drawFoot(p); }))),
+    c.sending && h("span", { class: "tag" }, "Goes out as soon as the video is read")]);
   // Claude takes messages while it works, too. With something written, there is a button for each way to send it.
   const halt = busy || (l.helping > 0 && empty), team = app.inTeam(p.id);
   e.input.placeholder = busy ? "Add something while Claude works" : "Message Claude";
@@ -348,17 +356,40 @@ function request(p, what, undo, ok) {
 }
 const control = (p, request) => post("say", { id: p.id, message: { type: "control_request", request_id: uuid(), request } });
 
-function paste(p, ev) {
+/** Pictures and videos that were pasted or dropped. The page is not told where such a file is, so it takes what is in it. */
+export function take(p, files) {
   const c = code(p);
-  for (const item of ev.clipboardData?.items || []) {
-    const file = item.kind === "file" && /^image\/(png|jpeg|gif|webp)$/.test(item.type) && item.getAsFile();
-    if (!file) continue;
-    ev.preventDefault();
-    if (file.size > 5e6) { app.notify("That picture is larger than 5 MB. Add it as a file instead.", true); continue; }
-    const reader = new FileReader();
-    reader.onload = () => { c.images.push({ id: uuid(), type: file.type, src: reader.result }); drawFoot(p); };
-    reader.readAsDataURL(file);
+  if (!c || !usable(p)) return;
+  for (const file of files) {
+    if (/^video\//.test(file.type) || kindOf(file.name) === "video") {
+      const v = { id: uuid(), type: "image/jpeg", src: "", name: video.plain(file.name || "Video"), clip: null, busy: true };
+      v.ready = video.readFile(file).then((clip) => { v.clip = clip; v.src = clip.sheets[0]; }, () => { c.images = c.images.filter((x) => x !== v); app.notify(`ClaudeSync cannot read ${v.name}. Save it as an MP4 with H.264, or send it from the iPhone app.`, true); }).then(() => { v.busy = false; if (app.live.get(p.id)) drawFoot(p); });
+      c.images.push(v);
+    } else if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) app.notify("Only pictures and videos can be dropped here. Add other files with the plus.", true);
+    else if (file.size > 5e6) app.notify("That picture is larger than 5 MB. Add it as a file instead.", true);
+    else {
+      const reader = new FileReader();
+      reader.onload = () => { c.images.push({ id: uuid(), type: file.type, src: reader.result }); drawFoot(p); };
+      reader.readAsDataURL(file);
+    }
   }
+  drawFoot(p);
+}
+/** What Claude gets to see of a video file: { busy, clip, ready }. It is read once, as soon as the file is added. */
+function videoOf(p, f) {
+  const c = code(p);
+  let v = c.videos.get(f);
+  if (!v) {
+    c.videos.set(f, (v = { busy: true, clip: null }));
+    v.ready = video.read(urlOf(f), baseName(f)).then((clip) => { v.clip = clip; }, () => app.notify(`ClaudeSync cannot read ${baseName(f)}, so Claude only gets the file. To let Claude see it, save it as an MP4 with H.264, or send it from the iPhone app.`, true)).then(() => { v.busy = false; if (app.live.get(p.id)) drawFoot(p); });
+  }
+  return v;
+}
+/** True if all videos of a message have been read. Otherwise `then` runs when they are. */
+function seen(p, parts, then) {
+  const open = [...parts.files.filter((f) => kindOf(f) === "video").map((f) => videoOf(p, f)), ...parts.images].filter((x) => x.busy);
+  if (open.length) Promise.all(open.map((x) => x.ready)).then(() => { if (app.live.get(p.id)) then(); });
+  return !open.length;
 }
 export function picked({ id, what, paths }) {
   const p = app.panel(id), c = p && code(p);
@@ -370,6 +401,9 @@ export function picked({ id, what, paths }) {
 function submit(p, wait = false) {
   const text = p.draft.trim(), c = code(p), l = app.live.get(p.id);
   if (!text && !c.images.length && !c.files.length) return;
+  // A message for later takes its videos along; they only have to be read when it goes out.
+  const row = working_(p, l) && (wait || c.next);
+  if (!row && !(app.inTeam(p.id) && text) && !seen(p, c, () => { const s = c.sending; c.sending = null; if (s) submit(p, s.wait); drawFoot(p); })) { c.sending = { wait }; return drawFoot(p); }
   if (app.inTeam(p.id) && text ? app.word(p, text) : !working_(p, l) ? say(p, text) : wait || c.next ? later(p, text) : followUp(p, text)) { p.draft = ""; app.refill(true); grow(app.live.get(p.id).els); app.changed(); }
 }
 const plain = (s) => s.replace(/["<>\r\n]+/g, " ").trim().slice(0, 80);
@@ -382,11 +416,11 @@ export function say(p, text, parts = code(p)) {
   if (p.style === "term") return typeInto(p, text);
   if (c.next) return false;
   if (anew(p, c, () => say(p, text, parts))) return true;
-  const { full, content } = compose(p, parts, text);
+  const { full, content, pictures } = compose(p, parts, text);
   if (!p.begun) { p.begun = true; setFolder(p, p.folder); }
   c.loaded = true;
   if (!p.title) p.title = headline(text) || "New chat";
-  bubble(p, l, full, parts.images.map((i) => i.src));
+  bubble(p, l, full, pictures);
   forget(p, parts);
   transmit(p, l, content);
   app.log(p, "Message sent");
@@ -407,10 +441,13 @@ function compose(p, c, text) {
   let full = text;
   if (p.carry) full = `<earlier_chat title="${plain(p.carry.title)}">\n${p.carry.text}\n</earlier_chat>\n\n${text}`;
   if (c.files.length) full += `${full ? "\n\n" : ""}${c.files.map((f) => `@"${f}"`).join("\n")}`;
-  const content = [...c.images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.type, data: i.src.split(",")[1] } })), ...(full ? [{ type: "text", text: full }] : [])];
-  return { full, content };
+  const plainOnes = c.images.filter((i) => i.src && !i.clip).map((i) => i.src), clips = [...c.files.map((f) => code(p).videos.get(f)), ...c.images].map((v) => v?.clip).filter(Boolean);
+  if (clips.length) full += `${full ? "\n\n" : ""}${video.words(clips, plainOnes.length)}`;
+  const pictures = [...plainOnes, ...clips.flatMap((x) => x.sheets)];
+  const content = [...pictures.map((src) => ({ type: "image", source: { type: "base64", media_type: src.slice(5, src.indexOf(";")), data: src.split(",")[1] } })), ...(full ? [{ type: "text", text: full }] : [])];
+  return { full, content, pictures };
 }
-function forget(p, c) { p.carry = null; c.images = []; c.files = []; }
+function forget(p, c) { p.carry = null; c.files.forEach((f) => code(p).videos.delete(f)); c.images = []; c.files = []; }
 function transmit(p, l, content, more = {}) {
   const c = l.code;
   ensure(p, c);
@@ -434,8 +471,8 @@ export function tell(p, text, mine, parts = code(p)) {
   const free = l.status !== "generating";
   if (mine && free) return say(p, text, parts);
   if (free && anew(p, c, () => tell(p, text, mine, parts))) return true;
-  const { full, content } = mine ? compose(p, parts, text) : { full: text, content: [{ type: "text", text }] };
-  bubble(p, l, full, mine ? parts.images.map((i) => i.src) : []);
+  const { full, content, pictures } = mine ? compose(p, parts, text) : { full: text, content: [{ type: "text", text }], pictures: [] };
+  bubble(p, l, full, pictures);
   if (mine) forget(p, parts);
   transmit(p, l, content, { ...(mine ? {} : { isSynthetic: true }), ...(free ? {} : { priority: "next" }) });
   if (mine) app.sent(p, text, true);
@@ -469,7 +506,7 @@ export function doing(p) {
   const l = app.live.get(p?.id), c = l?.code;
   return c ? { state: l.waiting ? "waits" : "", step: c.step, steps: c.trail.slice(-8), said: c.talk.findLast(([who]) => who === "Claude")?.[1] || "" } : {};
 }
-function headline(text) { const t = readPrompt(text); return (t.kind === "text" ? t.text : t.title || "").trim().split("\n")[0].slice(0, 70); }
+function headline(text) { const t = readPrompt(text); return (t.kind === "text" ? t.text || t.clips?.[0]?.name || "" : t.title || "").trim().split("\n")[0].slice(0, 70); }
 function ensure(p, c) {
   if (c.on) return;
   c.on = true;
@@ -506,13 +543,16 @@ export function readPrompt(text) {
   if (/^\[Request interrupted/.test(text)) return { kind: "note", text: "Stopped" };
   text = text.replace(/<system-reminder>[^]*?<\/system-reminder>/g, "").trim();
   if (/^<[a-z-]+>/.test(text) && !carry) return { kind: "none", text: "" };
-  return { kind: "text", text, carry };
+  const { text: words, clips } = video.split(text);
+  return { kind: "text", text: words, clips, carry };
 }
 /** `model` tells the phone what this part of the page says. */
 function put(l, el, model) {
   const e = l.els;
   if (model) el._m = model;
   if (l.code.work && el !== l.code.work) e.inner.insertBefore(el, l.code.work); else e.inner.append(el);
+  // Pictures only take up their room once they are there.
+  for (const x of el.querySelectorAll?.(".shot > img, .shot > video") || []) x.addEventListener(x.localName === "img" ? "load" : "loadedmetadata", () => { if (!l.code.away) e.msgs.scrollTop = e.msgs.scrollHeight; }, { once: true });
   if (!l.code.away) e.msgs.scrollTop = e.msgs.scrollHeight;
   return el;
 }
@@ -533,14 +573,20 @@ function bubble(p, l, text, pictures = [], names = []) {
   }
   if (m.kind === "start") return put(l, h("details", { class: "u team" }, h("summary", {}, m.title, h("span", { class: "muted" }, m.lead ? " · leads the team" : " · in the team")), h("div", { class: "md" }, markdown(m.text))), () => ({ k: "d", title: m.title, sub: m.lead ? "leads the team" : "in the team", text: cut(m.text) }));
   if (m.kind === "team") return put(l, h("details", { class: "u team" }, h("summary", {}, `Team, round ${m.round} of ${m.rounds}`, m.from && h("span", { class: "muted" }, ` from ${m.from}`)), h("div", { class: "md" }, markdown(m.text))), () => ({ k: "d", title: `Team, round ${m.round} of ${m.rounds}`, sub: m.from ? `from ${m.from}` : "", text: cut(m.text) }));
-  const files = [], shown = pictures.map((src) => ({ src }));
+  // The sheets of a video come last. The video itself stands for them, or the first one if it is not on this computer.
+  const clips = m.clips || [], files = [], own = Math.max(0, pictures.length - clips.reduce((n, x) => n + x.count, 0)), shown = pictures.slice(0, own).map((src) => ({ src }));
   const words = m.text.replace(/(?:^|\n)@"([^"\n]+)"/g, (_, f) => { if (kindOf(f)) shown.push({ path: f }); else files.push(baseName(f)); return ""; }).trim();
+  let at = own;
+  for (const x of clips) {
+    if (!shown.some((s) => s.path && video.plain(baseName(s.path)) === x.name)) { if (pictures[at]) shown.push({ src: pictures[at], name: x.name }); files.push(`${x.name}, ${x.length}`); }
+    at += x.count;
+  }
   put(l, h("div", { class: "u" },
     m.team && h("span", { class: "tag" }, icon("share"), h("span", {}, "To the whole team")),
     m.carry !== null && m.carry !== undefined && h("span", { class: "tag" }, icon("chat"), h("span", {}, `Goes on from: ${m.carry}`)),
     shown.length > 0 && h("div", { class: "shots" }, shown.map((x) => preview(x, app.look))), words && h("div", {}, words),
     [...names, ...files].map((n) => h("span", { class: "tag" }, icon("file"), h("span", {}, n)))),
-  () => ({ k: "u", text: cut(words), tags: [m.team && "To the whole team", m.carry != null && `Goes on from: ${m.carry}`, ...names, ...files, ...shown.filter((x) => x.path).map((x) => baseName(x.path)), pictures.length && plural(pictures.length, "picture")].filter(Boolean) }));
+  () => ({ k: "u", text: cut(words), tags: [m.team && "To the whole team", m.carry != null && `Goes on from: ${m.carry}`, ...names, ...files, ...shown.filter((x) => x.path).map((x) => baseName(x.path)), own && plural(own, "picture")].filter(Boolean) }));
 }
 function answer(l) {
   const t = { el: h("div", { class: "a md" }), raw: "" };
@@ -733,7 +779,8 @@ function feed(p, l, m, old) {
       else if (b.type === "file") names.push(b.name);
       else if (b.type === "image") { if (b.src) shown.push(b.src); else pictures++; }
     }
-    if (pictures) names.push(plural(pictures, "picture"));
+    pictures -= video.split(texts.join("\n\n")).clips.reduce((n, x) => n + x.count, 0);
+    if (pictures > 0) names.push(plural(pictures, "picture"));
     // Live, the person's own messages are on the page already; only notes come back.
     if (old && (texts.length || names.length || shown.length)) bubble(p, l, texts.join("\n\n"), shown, names);
     else if (texts.length) { const t = readPrompt(texts.join("\n")); if (t.kind === "note" && !(c.stopped && t.text === "Stopped") && !/^Set model/.test(t.text)) note(l, t.text); }
@@ -979,6 +1026,7 @@ export function answerAsk(p, id, reply) {
   return el._do(reply) === false ? { ok: false, why: "Something is missing in the answer." } : { ok: true };
 }
 /** Pictures from the phone, in the form of those from the clipboard. */
+export const videos = (list) => list.map((clip) => ({ id: uuid(), type: "image/jpeg", src: clip.sheets[0], name: clip.name, clip }));
 export const pictures = (list) => list.map((src) => ({ id: uuid(), type: src.slice(5, src.indexOf(";")), src }));
 export const stopSub = (p, sub) => { const x = code(p)?.helpers.get(sub); if (x) stopHelper(p, x); };
 export const ready = (p) => stage(p) === "ready";

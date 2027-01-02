@@ -11,7 +11,7 @@ use wry::{NewWindowResponse, WebView, WebViewBuilder, http::Response};
 #[cfg_attr(not(target_os = "ios"), path = "preview.rs")]
 mod sys;
 
-const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'";
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; font-src 'self'; connect-src 'self'";
 
 enum Do {
     /// Something for the interface.
@@ -39,6 +39,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/markdown.js" => (JS, include_bytes!("../../ui/markdown.js")),
         "/menu.js" => (JS, include_bytes!("../../ui/menu.js")),
         "/modes.js" => (JS, include_bytes!("../../ui/modes.js")),
+        "/video.js" => (JS, include_bytes!("../../ui/video.js")),
         "/stickies.js" => (JS, include_bytes!("../../ui/stickies.js")),
         "/usage.js" => (JS, include_bytes!("../../ui/usage.js")),
         "/workshop.js" => (JS, include_bytes!("../../ui/workshop.js")),

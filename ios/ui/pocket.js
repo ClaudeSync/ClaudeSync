@@ -4,6 +4,7 @@ import { $, post, h, icon, iconButton, draw, seg, clock, ago, plural, elapsed, n
 import { critter } from "./critter.js";
 import { markdown, copyButton, onLink } from "./markdown.js";
 import { modeButton, modelButton, modeName } from "./modes.js";
+import { clock as span, readFile } from "./video.js";
 import { paper, tilt } from "./stickies.js";
 import * as menu from "./menu.js";
 import * as usage from "./usage.js";
@@ -505,11 +506,11 @@ function drawUnder(c, a, busy) {
     term: () => strip("This chat runs in the terminal style. In the app style you can follow it and write here.", h("button", { type: "button", class: "primary", onclick: async () => { await please("set", { chat: view.id, what: "app" }); setTimeout(() => view && look(), 1500); } }, "Switch to the app style")),
     sub: () => strip("A helper. It reports back to its Claude by itself.", S.cast.some((x) => x.id === `${view.id}/${view.sub}`) && h("button", { type: "button", class: "soft", onclick: () => please("stop", { chat: view.id, sub: view.sub }) }, "Stop this helper"), h("button", { type: "button", class: "primary", onclick: back }, "Back to the chat")),
   }[kind]()));
-  const d = drafts.get(view.id) || { text: "", pics: [] };
+  const d = drafts.get(view.id) || { text: "", pics: [], clips: [], reading: 0 };
   drafts.set(view.id, d);
   draw(el, ["box", view.id], () => {
     const input = h("textarea", { rows: 1, placeholder: "Message Claude", "aria-label": `Message ${a.label}`, value: d.text, oninput: () => { d.text = input.value; grow(); foot(); } });
-    const file = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: async () => { for (const f of [...file.files].slice(0, 6 - d.pics.length)) { const src = await shrink(f); if (src) d.pics.push(src); else notify("That picture could not be read.", true); } file.value = ""; foot(); } });
+    const file = h("input", { type: "file", accept: "image/*,video/*", multiple: true, hidden: true, onchange: async () => { const all = [...file.files], films = all.filter((f) => /^video\//.test(f.type)); addClips(d, films, () => d.foot?.()); for (const f of all.filter((f) => !films.includes(f)).slice(0, 6 - d.pics.length)) { const src = await shrink(f); if (src) d.pics.push(src); else notify("That picture could not be read.", true); } file.value = ""; foot(); } });
     return [h("div", { class: "steps-now" }), h("div", { class: "later" }), h("div", { class: "cbox" }, h("div", { class: "extras" }), input, h("div", { class: "foot" }), file)];
   });
   const [extras, input, bar, file] = el.lastChild.children, [now_, later] = el.children;
@@ -522,32 +523,49 @@ function drawUnder(c, a, busy) {
   draw(later, [queue], () => queue.map((q) => h("div", {}, h("span", {}, q.text), h("button", { type: "button", class: "text", onclick: () => please("queue", { chat: view.id, item: q.id, what: "send" }) }, "Send now"), iconButton("trash", "Throw it away", () => please("queue", { chat: view.id, item: q.id, what: "drop" })))));
   const grow = () => { input.style.height = "auto"; input.style.height = `${input.scrollHeight}px`; };
   const submit = async (wait = false) => {
-    const { text, pics } = d, id = view.id;
-    if (!text.trim() && !pics.length) return;
-    Object.assign(d, { text: "", pics: [], busy: true });
+    const { text, pics, clips } = d, id = view.id;
+    if (d.reading || (!text.trim() && !pics.length && !clips.length)) return;
+    Object.assign(d, { text: "", pics: [], clips: [], busy: true });
     input.value = "";
     view.away = false;
     grow();
     foot();
-    const { ok } = await please("say", { chat: id, text, pics, wait });
+    const { ok } = await please("say", { chat: id, text, pics, wait, ...(clips.length ? { clips } : {}) });
     d.busy = false;
     // Nothing that was written gets lost.
-    if (!ok) { Object.assign(d, { text: d.text ? `${text}\n${d.text}` : text, pics: [...pics, ...d.pics] }); if (view?.id === id) input.value = d.text; }
+    if (!ok) { Object.assign(d, { text: d.text ? `${text}\n${d.text}` : text, pics: [...pics, ...d.pics], clips: [...clips, ...d.clips] }); if (view?.id === id) input.value = d.text; }
     if (view?.id === id) { grow(); drawChat(); }
   };
   function foot() {
-    const empty = !d.text.trim() && !d.pics.length, now = chatOf(c.id) || c, busy = now.mood === "generating" || now.mood === "waiting", halt = busy && empty;
-    draw(extras, d.pics.map((x) => x.length + x.slice(-40)), () => d.pics.map((src) => h("span", { class: "tag pic" }, h("img", { src, alt: "Picture" }), iconButton("close", "Remove picture", () => { d.pics = d.pics.filter((x) => x !== src); foot(); }))));
-    draw(bar, [halt, busy, now.team, empty, now.mode, now.model, now.effort, account(now.acct)?.models, !!d.busy], () => [iconButton("plus", "Add a picture", () => file.click()),
+    const empty = !d.text.trim() && !d.pics.length && !d.clips.length, now = chatOf(c.id) || c, busy = now.mood === "generating" || now.mood === "waiting", halt = busy && empty;
+    d.foot = () => { if (el.isConnected && view?.id === c.id) foot(); };
+    draw(extras, [d.pics.map((x) => x.length + x.slice(-40)), d.clips.map((x) => [x.name, x.length, x.sheets[0].length]), d.reading], () => [d.reading > 0 && h("span", { class: "tag" }, icon("play"), "Reading the video…"),
+      ...d.clips.map((x) => h("span", { class: "tag pic clip" }, h("img", { src: x.sheets[0], alt: x.name }), h("span", {}, `Video, ${span(x.length)}`), iconButton("close", "Remove video", () => { d.clips = d.clips.filter((y) => y !== x); foot(); }))), ...d.pics.map((src) => h("span", { class: "tag pic" }, h("img", { src, alt: "Picture" }), iconButton("close", "Remove picture", () => { d.pics = d.pics.filter((x) => x !== src); foot(); })))]);
+    draw(bar, [halt, busy, now.team, empty, now.mode, now.model, now.effort, account(now.acct)?.models, !!d.busy, !!d.reading], () => [iconButton("plus", "Add a picture or video", () => file.click()),
       modeButton(now, account(now.acct), (v) => please("set", { chat: now.id, what: "mode", value: v }), true), h("span", { class: "grow" }),
       modelButton(now, account(now.acct), (v) => please("set", { chat: now.id, what: "model", value: v }), (v) => please("set", { chat: now.id, what: "effort", value: v })),
-      busy && !empty && !now.team && h("button", { type: "button", class: "soft wait", disabled: !!d.busy, onpointerdown: (ev) => ev.preventDefault(), onclick: () => submit(true) }, "Queue"),
-      halt ? iconButton("stop", "Stop", () => please("stop", { chat: now.id }), "go halt") : h("button", { type: "button", class: "icon go", "aria-label": "Send", disabled: empty || !!d.busy, onpointerdown: (ev) => ev.preventDefault(), onclick: () => submit() }, icon("send"))]);
+      busy && !empty && !now.team && h("button", { type: "button", class: "soft wait", disabled: !!d.busy || !!d.reading, onpointerdown: (ev) => ev.preventDefault(), onclick: () => submit(true) }, "Queue"),
+      halt ? iconButton("stop", "Stop", () => please("stop", { chat: now.id }), "go halt") : h("button", { type: "button", class: "icon go", "aria-label": "Send", disabled: empty || !!d.busy || !!d.reading, onpointerdown: (ev) => ev.preventDefault(), onclick: () => submit() }, icon("send"))]);
     document.documentElement.style.setProperty("--foot", `${el.offsetHeight}px`);
   }
   foot();
   // The open menu follows what the computer says about the model.
   menu.refresh("Model and effort");
+}
+/** Claude gets a few pictures of a video. They are taken here, so the video itself never has to be sent. */
+async function addClips(d, files, show) {
+  if (!files.length) return;
+  // Computers before 2.8 would leave them out without a word.
+  if (!S?.clips) return notify("To send videos, update ClaudeSync on your computer first.", true);
+  const some = files.slice(0, Math.max(0, 2 - d.clips.length - d.reading));
+  if (some.length < files.length) notify("Two videos at a time. Send these first.", true);
+  d.reading += some.length;
+  show();
+  for (const f of some) {
+    try { d.clips.push(await readFile(f)); } catch { notify("That video could not be read.", true); }
+    d.reading--;
+    show();
+  }
 }
 /** A photo from the phone is far larger than Claude needs it. */
 async function shrink(file) {

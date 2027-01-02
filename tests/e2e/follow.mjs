@@ -45,6 +45,12 @@ try {
   await until("in the chat", async () => { const x = await loaded(".inner .u"); return x.img.filter((w) => w === 320).length === 2 && x.video[0] === 320; }); ok("they show in the chat, also the pasted one"); await shot("2-sent");
   await js(() => document.querySelector(".inner .u .shot.video").click()); await until("the video plays", () => js(() => { const v = document.querySelector(".card video.large"); return v && !v.error && v.currentTime > 0.2; })); ok("a click plays the video large"); await shot("3-video"); await click("Close", ".card");
   await js(() => document.querySelector(".inner .u .shot.image").click()); ok("and shows a picture large", await until("large", () => js(() => document.querySelector(".card img.large")?.naturalWidth === 320))); await click("Close", ".card");
+  // A video: Claude gets pictures of it, for a file as well as for a pasted one, which the page knows no place of.
+  const sent = () => { const t = fs.readFileSync(path.join(root, "f-api.log"), "utf8").trim().split("\n").filter((x) => x.includes(" videos=")).at(-1); return t.match(/images=\d+ videos=\S*/)[0]; };
+  ok("with the message, Claude got pictures of the video", sent() === "images=3 videos=clip.webm", sent());
+  await js(async (src) => { const bin = Uint8Array.from(atob(src.split(",")[1]), (c) => c.charCodeAt(0)), dt = new DataTransfer(); dt.items.add(new File([bin], "screen.webm", { type: "video/webm" })); document.querySelector(".panel .inner").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); }, make.webm); await write("And this one?");
+  await until("the dropped video goes out when it is read", async () => /screen\.webm, 0:0\d/.test(await text(".inner"))); await idle(); ok("a dropped video goes along, sent right after dropping it", sent() === "images=1 videos=screen.webm" && !/<video/.test(await chat()), sent()); await shot("2-dropped");
+  fs.writeFileSync(path.join(work, "bad.mp4"), "no video"); await js((paths) => window.receive({ ev: "picked", id: "p0", what: "files", paths }), [path.join(work, "bad.mp4")]); await until("says that it cannot be read", async () => /cannot read bad\.mp4/.test(await text("body"))); ok("a video that cannot be read is named", /Claude cannot see it/.test(await text(".extras")), await text(".extras")); await js(() => document.querySelector('.extras [aria-label^="Remove"]').click());
   const code = (p) => js(async (p) => (await fetch(`/media?p=${encodeURIComponent(p)}`)).status, p); ok("other files and network places are not given out", (await code(path.join(cfg, "settings.json"))) === 404 && (await code("\\\\127.0.0.1\\share\\a.png")) === 404);
 
   // Progress
@@ -68,7 +74,7 @@ try {
   await write("SLOWLY stop this too"); await until("at work", busy); await write("After the stop", { ctrlKey: true }); await js(() => document.querySelector(".panel .halt").click()); await idle();
   // Closed and opened again: the queue and the pictures are still there.
   await wait(700); quit(); await wait(2500); start(); await until("the app again", () => js(() => !!document.querySelector(".panel .drop.mode")), 40000);
-  await until("the old pictures", async () => { const x = await loaded(".inner .u"); return x.img.filter((w) => w === 320).length === 2 && x.video[0] === 320; }); ok("after a restart, the pictures and the video are still in the chat");
+  await until("the old pictures", async () => { const x = await loaded(".inner .u"); return x.img.filter((w) => w === 320).length === 2 && x.video[0] === 320; }); ok("the dropped video is still named, and no note for Claude shows", /screen\.webm, 0:0\d/.test(await text(".inner")) && !/<video/.test(await chat())); ok("after a restart, the pictures and the video are still in the chat");
   ok("and so is the message in the queue", /After the stop/.test(await text(".queue")), await text(".queue")); await shot("6-again"); await click("Send now", ".queue"); await until("its answer", async () => /You said: After the stop/.test(await chat())); ok("“Send now” sends it");
 } catch (e) { ok(e.message, false); await shot("fail").catch(() => {}); console.log((await js(() => document.body.innerText).catch(() => "")).slice(-1500)); }
 await end();

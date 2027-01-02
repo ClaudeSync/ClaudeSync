@@ -120,8 +120,13 @@ at once, so read a friend's draft before sending it.
 ### Pictures and videos
 
 Files you add with the plus, and pictures you paste, show as small previews before and after you send them. So do pictures
-Claude looks at or makes. A click shows them large, or plays the video. Claude can look at pictures, but it cannot watch a
-video: it only gets the file and what its tools can find out about it.
+Claude looks at or makes. A click shows them large, or plays the video. Pictures and videos can also be dragged onto a chat.
+
+Claude sees a **video** as still pictures: ClaudeSync takes up to 16 moments of it, one a second in a short video and spread
+over all of it in a longer one, and writes the time on each. This happens on your own device. Claude does not hear the sound
+and can miss what happens in between, so cut a long video down to the part that matters. MP4 and WebM work best. If a video
+cannot be read, for example some iPhone recordings on a PC that lacks the codec for them, ClaudeSync says so and Claude only
+gets the file. On the iPhone, the plus takes videos as well, two at a time.
 
 ## Usage limits
 

@@ -824,7 +824,7 @@ setInterval(() => {
 /** What the phone's lists show. No sign-ins, no paths of files: only names, moods and choices. */
 function forPhone() {
   return {
-    v: 1, app: version, update: upd.release?.ipa ? { version: upd.release.version, page: upd.release.page } : null, me: S.me, folders: [...new Set([...(S.folders || []).slice(0, 12), ...chat.folders.known])],
+    v: 1, app: version, clips: true, update: upd.release?.ipa ? { version: upd.release.version, page: upd.release.page } : null, me: S.me, folders: [...new Set([...(S.folders || []).slice(0, 12), ...chat.folders.known])],
     accounts: S.accounts.map((a) => {
       const plan = chat.planOf(a), x = usageOf(a);
       return { id: a.id, label: a.label, color: a.color, mood: accountMood(a), ready: !!plan, plan: plan?.plan || "", models: a.models || [], pick: chat.defaults(a.id), usage: x && { state: x.state, at: x.at, rows: x.rows } };
@@ -850,13 +850,13 @@ const inChat = (id, f) => { const p = panel(id); return !p ? GONE : isCode(p) &&
 phone.connect({
   post, state: forPhone, board: boardForPhone, past: () => allChats().slice(0, 600).map((c) => ({ id: c.id, acct: c.acct, kind: c.kind, title: c.title, at: c.at, folder: c.folder || "", open: panelOf(c)?.id || "" })),
   page: (id, sub) => { const p = panel(id); return p ? chat.pageOf(p, sub) : null; },
-  say: (id, text, pics, wait) => inChat(id, (p) => {
+  say: (id, text, pics, wait, clips = []) => inChat(id, (p) => {
     if (!isCode(p)) return { ok: false, why: "This chat can only be read here." };
     if (!chat.ready(p)) return { ok: false, why: "Finish signing this account in at your computer first." };
-    if (!text.trim() && !pics.length) return { ok: false, why: "The message is empty." };
+    if (!text.trim() && !pics.length && !clips.length) return { ok: false, why: "The message is empty." };
     if (mate().has(p.id) && text.trim()) return mate().person(text.trim(), p.id) ? {} : { ok: false, why: "The team could not be reached." };
     // What is in the message box at the computer stays there.
-    const parts = { files: [], images: chat.pictures(pics) }, at = live.get(p.id).status === "generating";
+    const parts = { files: [], images: [...chat.pictures(pics), ...chat.videos(clips)] }, at = live.get(p.id).status === "generating";
     if (!(at ? (wait ? chat.later : chat.followUp) : chat.say)(p, text.trim(), parts)) return { ok: false, why: "Your message could not be sent. Try again in a moment." };
     changed();
   }),
@@ -1847,6 +1847,14 @@ function drawModal() {
   el.replaceChildren(form);
   form.querySelector("input[type=text], textarea")?.focus();
 }
+// Files that are dragged into the window go to the chat they are dropped on.
+addEventListener("dragover", (ev) => { if (ev.dataTransfer?.types.includes("Files")) { ev.preventDefault(); ev.dataTransfer.dropEffect = "copy"; } });
+addEventListener("drop", (ev) => {
+  if (!ev.dataTransfer?.types.includes("Files")) return;
+  ev.preventDefault();
+  const p = !modal && here().find((x) => isCode(x) && live.get(x.id)?.els?.root.contains(ev.target));
+  if (p) chat.take(p, [...ev.dataTransfer.files]);
+});
 $("modal").addEventListener("pointerdown", (ev) => { if (ev.target === $("modal")) closeModal(); });
 addEventListener("keydown", (ev) => { if (ev.key === "Escape" && modal) closeModal(); });
 
